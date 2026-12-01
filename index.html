@@ -234,9 +234,9 @@ function update(dt) {
 }
 
 /* ---------- LOD: 줌에 따라 병사 → 백부장 → 천부장 → 만부장 단위로 뭉쳐서 표시 ---------- */
-const LOD_AT = [0.42, 0.17, 0.07];            // 이 배율 아래로 내려가면 한 단계씩 뭉침
-const LOD_NAMES = ['병사', '백부장(100명)', '천부장(1000명)', '만부장(1만 명)'];
-const lod = () => zoom >= LOD_AT[0] ? 0 : zoom >= LOD_AT[1] ? 1 : zoom >= LOD_AT[2] ? 2 : 3;
+const LOD_AT = [0.3, 0.1];                // 이 배율 아래로 내려가면 한 단계씩 뭉침
+const LOD_NAMES = ['백 단위 보기: 병사 개별 표시', '천 단위 보기: 백명 부대 단위', '만 단위 보기: 천명 그룹 단위'];
+const lod = () => zoom >= LOD_AT[0] ? 0 : zoom >= LOD_AT[1] ? 1 : 2;
 const cssColor = c => `rgb(${c & 255},${(c >> 8) & 255},${(c >> 16) & 255})`;
 function boundGroups(size) {                   // 부대 외곽까지 포함한 덩어리 (표시용)
   const gs = [];
@@ -252,15 +252,15 @@ function boundGroups(size) {                   // 부대 외곽까지 포함한 
 function drawBlobs() {
   const l = lod(); if (l === 0) return;
   ctx.lineWidth = 1; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const gs = l === 1 ? units.map((u, i) => ({a: i, b: i + 1, x: u.cx, y: u.cy, r: FORMATIONS[u.form].radius})) : boundGroups(l === 2 ? G1 : G2);
+  const gs = l === 1 ? units.map((u, i) => ({a: i, b: i + 1, x: u.cx, y: u.cy, r: FORMATIONS[u.form].radius})) : boundGroups(G1);
   for (const g of gs) {
     const [x, y] = toScreen(g.x, g.y), r = Math.max(2, g.r * zoom);
     if (x + r < 0 || y + r < 0 || x - r > W || y - r > H) continue;
     const u = units[g.a], sel = selected && selected.id >= g.a && selected.id < g.b;
-    ctx.fillStyle = cssColor(u.color); ctx.globalAlpha = l === 1 ? 0.75 : 0.55;
+    ctx.fillStyle = cssColor(u.color); ctx.globalAlpha = l === 1 ? 0.75 : 0.6;
     ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
     ctx.globalAlpha = 1; ctx.strokeStyle = sel ? '#fff' : 'rgba(0,0,0,.55)'; ctx.stroke();
-    if (l >= 2 && r > 16) {
+    if (l === 2 && r > 16) {
       ctx.fillStyle = '#10141a'; ctx.font = `${Math.min(26, Math.max(10, r / 3))}px sans-serif`;
       ctx.fillText(((g.b - g.a) * UNIT_SIZE).toLocaleString(), x, y);
     }
@@ -374,7 +374,7 @@ let last = performance.now(), fps = 60, hudT = 0;
 function frame(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t; fps += (1 / Math.max(dt, 1e-3) - fps) * 0.05;
   update(dt); render();
-  if ((hudT += dt) > 0.25) { hudT = 0; hud.innerHTML = `병력 <b>${N.toLocaleString()}</b>명 · ${units.length.toLocaleString()}부대<br>FPS ${fps.toFixed(0)} · 배율 ${zoom.toFixed(2)}x · 표시: ${LOD_NAMES[lod()]}<br>응집력 ${cohesion ? 'ON' : 'OFF'} (C)` + (selected ? `<br>선택: ${selected.id + 1}번 부대 (${FORMATIONS[selected.form].name})` : ''); }
+  if ((hudT += dt) > 0.25) { hudT = 0; hud.innerHTML = `병력 <b>${N.toLocaleString()}</b>명 · ${units.length.toLocaleString()}부대<br>FPS ${fps.toFixed(0)} · 배율 ${zoom.toFixed(2)}x · ${LOD_NAMES[lod()]}<br>응집력 ${cohesion ? 'ON' : 'OFF'} (C)` + (selected ? `<br>선택: ${selected.id + 1}번 부대 (${FORMATIONS[selected.form].name})` : ''); }
   requestAnimationFrame(frame);
 }
 spawn(40);
