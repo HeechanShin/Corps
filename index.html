@@ -26,12 +26,15 @@
 <canvas id="c"></canvas>
 <div id="hud"></div>
 <div id="tools">
+  <button class="btn" id="roam">자유 이동: ON</button>
+  <button class="btn" id="speed">배속 ×1</button>
+  <button class="btn" id="fit">전체 보기</button>
   <button class="btn" id="add">+ 1000명 (10부대)</button>
   <button class="btn" id="add10">+ 1만 명</button>
   <button class="btn" id="reset">초기화</button>
 </div>
 <div id="menu"><h3>진형 선택</h3><div class="grid" id="grid"></div></div>
-<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 휠: 확대/축소 · G: 충돌 범위 보기 (청록=백부장 rough / 녹색=천부장 soft / 적색=만부장 hard)</div>
+<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 스페이스: 자유 이동 on/off · 휠: 확대/축소 · G: 충돌 범위 보기 (청록=백부장 rough / 녹색=천부장 soft / 적색=만부장 hard)</div>
 <script>
 'use strict';
 const UNIT_SIZE = 100;
@@ -91,7 +94,7 @@ function spawn(count) {
   }
   fitCamera();
 }
-function resetAll(){ N = 0; units.length = 0; selected = null; hideMenu(); spawn(40); }
+function resetAll(){ st1.length = st2.length = 0; N = 0; units.length = 0; selected = null; hideMenu(); spawn(40); }
 
 /* ---------- 진형 적용: 슬롯 위치 계산 + 순서 매칭 ---------- */
 const tmpIdx = new Uint16Array(UNIT_SIZE);
@@ -215,9 +218,63 @@ function collide(dt) {
   }
 }
 
+/* ---------- 자유 이동 (계층별 속도): 만부장 느림 < 천부장 < 백부장 < 병사 ----------
+   만부장 그룹: 아레나 안의 임의 지점으로 이동
+   천부장 그룹: 만부장 중심 주변의 임의 위치를 향해 이동
+   백부장 부대: 천부장 중심 주변의 임의 위치를 향해 이동, 가끔 방향 전환·진형 변경
+   각 단계의 이동량은 소속 부대 전체(병사 목표 포함)에 그대로 적용됨 */
+let roam = true, timeScale = 1;
+const SPEED = {g2: 25, g1: 50, unit: 80};       // px/초
+const ARENA = {x0: 0, y0: 0, x1: 6500, y1: 5000};
+const OFS = {g1: 320, unit: 120};
+const FORM_KEYS = Object.keys(FORMATIONS);
+const st2 = [], st1 = [];
+const rnd = (a, b) => a + Math.random() * (b - a);
+function randOfs(r) { const a = rnd(0, 6.2832), d = Math.sqrt(Math.random()) * r; return [Math.cos(a) * d, Math.sin(a) * d]; }
+function stepVec(x, y, wx, wy, v) {
+  const dx = wx - x, dy = wy - y, d = Math.hypot(dx, dy);
+  if (d < 1) return [0, 0];
+  const m = Math.min(d, v) / d; return [dx * m, dy * m];
+}
+function wander(dt) {
+  const g2 = buildGroups(LEVELS[2]);
+  g2.forEach((g, k) => {
+    const s = st2[k] || (st2[k] = {wx: 0, wy: 0, t: 0});
+    if ((s.t -= dt) <= 0 || Math.hypot(s.wx - g.x, s.wy - g.y) < 60) { s.wx = rnd(ARENA.x0, ARENA.x1); s.wy = rnd(ARENA.y0, ARENA.y1); s.t = rnd(40, 90); }
+    const [vx, vy] = stepVec(g.x, g.y, s.wx, s.wy, SPEED.g2 * dt);
+    shiftUnits(g.a, g.b, vx, vy, false); g.x += vx; g.y += vy;
+  });
+  const g1 = buildGroups(LEVELS[1]);
+  g1.forEach((g, k) => {
+    const s = st1[k] || (st1[k] = {ox: 0, oy: 0, t: 0}), P = g2[Math.floor(g.a / G2)];
+    if ((s.t -= dt) <= 0) { [s.ox, s.oy] = randOfs(OFS.g1); s.t = rnd(8, 20); }
+    const [vx, vy] = stepVec(g.x, g.y, P.x + s.ox, P.y + s.oy, SPEED.g1 * dt);
+    shiftUnits(g.a, g.b, vx, vy, false); g.x += vx; g.y += vy;
+  });
+  for (let k = 0; k < g1.length; k++) {
+    const g = g1[k];
+    for (let i = g.a; i < g.b; i++) {
+      const u = units[i];
+      if (!u.wo) { u.wo = randOfs(OFS.unit); u.wt = rnd(4, 10); u.rt = rnd(3, 8); u.lx = u.cx; u.ly = u.cy; }
+      if ((u.wt -= dt) <= 0) { u.wo = randOfs(OFS.unit); u.wt = rnd(4, 10); }
+      const [vx, vy] = stepVec(u.cx, u.cy, g.x + u.wo[0], g.y + u.wo[1], SPEED.unit * dt);
+      shiftUnits(i, i + 1, vx, vy, false);
+      if ((u.rt -= dt) <= 0) {                    // 이동 방향으로 정렬, 가끔 진형 변경
+        u.rt = rnd(5, 12);
+        const moved = Math.hypot(u.cx - u.lx, u.cy - u.ly);
+        const face = moved > 15 ? Math.atan2(u.cy - u.ly, u.cx - u.lx) : u.face;
+        u.lx = u.cx; u.ly = u.cy;
+        applyFormation(u, Math.random() < 0.3 ? FORM_KEYS[(Math.random() * FORM_KEYS.length) | 0] : u.form, face);
+      }
+    }
+  }
+}
+
 /* ---------- 업데이트 ---------- */
 const BG = 0xff1a1712, GRID = 0xff221f19;
 function update(dt) {
+  dt *= timeScale;
+  if (roam) wander(dt);
   for (const u of units) {
     // 부대 중심 = 병사 평균(샘플 10명) 대신 목표 앵커로 서서히 접근
     u.cx += (u.dx - u.cx) * Math.min(1, dt * 3); u.cy += (u.dy - u.cy) * Math.min(1, dt * 3);
@@ -360,13 +417,18 @@ cv.addEventListener('wheel', e => {
   zoom = Math.max(0.02, Math.min(16, zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
   camX = wx - e.clientX / zoom; camY = wy - e.clientY / zoom;
 }, {passive: false});
-addEventListener('keydown', e => { if (e.key === 'c' || e.key === 'C') cohesion = !cohesion;
+addEventListener('keydown', e => { if (e.key === ' ') { e.preventDefault(); roamBtn.click(); }
+  if (e.key === 'c' || e.key === 'C') cohesion = !cohesion;
   if (e.key === 'g' || e.key === 'G') showDebug = !showDebug;
   if (e.key === 'Escape') { selected = null; hideMenu(); } });
 
 document.getElementById('add').onclick = () => spawn(10);
 document.getElementById('add10').onclick = () => spawn(100);
 document.getElementById('reset').onclick = resetAll;
+const roamBtn = document.getElementById('roam'), speedBtn = document.getElementById('speed');
+roamBtn.onclick = () => { roam = !roam; roamBtn.textContent = '자유 이동: ' + (roam ? 'ON' : 'OFF'); };
+speedBtn.onclick = () => { timeScale = timeScale >= 8 ? 1 : timeScale * 2; speedBtn.textContent = '배속 ×' + timeScale; };
+document.getElementById('fit').onclick = fitCamera;
 
 /* ---------- 메인 루프 ---------- */
 const hud = document.getElementById('hud');
