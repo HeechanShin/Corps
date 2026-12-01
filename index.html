@@ -31,7 +31,7 @@
   <button class="btn" id="reset">초기화</button>
 </div>
 <div id="menu"><h3>진형 선택</h3><div class="grid" id="grid"></div></div>
-<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 휠: 확대/축소</div>
+<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 휠: 확대/축소 · G: 충돌 범위 보기 (청록=부대 rough / 녹색=천명 soft / 적색=만명 hard)</div>
 <script>
 'use strict';
 const UNIT_SIZE = 100;
@@ -68,7 +68,7 @@ const units = [];
 const COLORS = [0xff4aa0ff, 0xff5ac8e8, 0xff7ad06a, 0xffd0b04a, 0xffe07a7a, 0xffc88ae8]; // ABGR
 
 function makeUnit(cx, cy, form) {
-  const u = {id: units.length, first: N, cx, cy, dx: cx, dy: cy, face: 0, form, speed: 0.9, color: COLORS[units.length % COLORS.length]};
+  const u = {id: units.length, first: N, cx, cy, dx: cx, dy: cy, face: 0, form, speed: 0.9, color: COLORS[Math.floor(units.length / 10) % COLORS.length]};
   const slots = FORMATIONS[form].slots;
   for (let i = 0; i < UNIT_SIZE; i++) {
     sx[N] = cx + slots[i][0]; sy[N] = cy + slots[i][1];
@@ -77,11 +77,17 @@ function makeUnit(cx, cy, form) {
   units.push(u); return u;
 }
 
+/* 계층: 부대(100명) → 천명 그룹(10부대) → 만명 그룹(100부대). 인덱스로 결정 */
+const G1 = 10, G2 = 100;
+function spawnPos(i) {
+  const g2 = Math.floor(i / G2), r = i % G2, g1 = Math.floor(r / G1), k = r % G1;
+  const bx = (g2 % 7) * 1000, by = Math.floor(g2 / 7) * 1000;            // 만명 블록
+  const gx = (g1 % 2) * 340, gy = Math.floor(g1 / 2) * 170;               // 천명 블록
+  return [200 + bx + gx + (k % 5) * 64, 200 + by + gy + Math.floor(k / 5) * 64];
+}
 function spawn(count) {
-  const cols = Math.ceil(Math.sqrt(units.length + count));
   for (let k = 0; k < count && N + UNIT_SIZE <= CAP; k++) {
-    const i = units.length;
-    makeUnit(200 + (i % cols) * 70, 200 + Math.floor(i / cols) * 70, 'square');
+    const [x, y] = spawnPos(units.length); makeUnit(x, y, 'square');
   }
   fitCamera();
 }
@@ -116,13 +122,71 @@ function orderMove(u, x, y) {
 /* ---------- 카메라 ---------- */
 let camX = 0, camY = 0, zoom = 1;
 function fitCamera() {
-  const rows = Math.ceil(units.length / Math.ceil(Math.sqrt(units.length)));
-  const span = Math.ceil(Math.sqrt(units.length)) * 70 + 300;
-  zoom = Math.max(0.25, Math.min(3, Math.min(W, H) / Math.max(span, 400)));
-  camX = span / 2 - W / 2 / zoom; camY = span / 2 - H / 2 / zoom;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const u of units) { x0 = Math.min(x0, u.cx); y0 = Math.min(y0, u.cy); x1 = Math.max(x1, u.cx); y1 = Math.max(y1, u.cy); }
+  const w = x1 - x0 + 200, h = y1 - y0 + 200;
+  zoom = Math.max(0.1, Math.min(3, Math.min(W / w, H / h)));
+  camX = (x0 + x1) / 2 - W / 2 / zoom; camY = (y0 + y1) / 2 - H / 2 / zoom;
 }
 const toScreen = (x, y) => [(x - camX) * zoom, (y - camY) * zoom];
 const toWorld = (x, y) => [x / zoom + camX, y / zoom + camY];
+
+/* ---------- 충돌: 계층별 강도 ----------
+   부대(100명) rough : 겹침 크게 허용, 앵커/목표만 약하게 밀어냄
+   천명 그룹  soft  : 약간 겹침 허용, 앵커/목표를 부드럽게 밀어냄 (병사는 따라 이동)
+   만명 그룹  hard  : 겹침 불허, 병사 위치까지 즉시 분리 */
+const LEVELS = [
+  {name: '부대', size: 1,    parent: G1,  allow: 0.55, k: 0.10, hard: false, color: '#5ac8e8'},
+  {name: '천명', size: G1,   parent: G2,  allow: 0.25, k: 0.30, hard: false, color: '#7ad06a'},
+  {name: '만명', size: G2,   parent: 1e9, allow: 0.00, k: 1.00, hard: true,  color: '#e07a7a', iter: 4},
+];
+let showDebug = false;
+function shiftUnits(a, b, ddx, ddy, hard) {
+  for (let ui = a; ui < b; ui++) {
+    const u = units[ui]; u.cx += ddx; u.cy += ddy; u.dx += ddx; u.dy += ddy;
+    const e = u.first + UNIT_SIZE;
+    for (let i = u.first; i < e; i++) { tx[i] += ddx; ty[i] += ddy; if (hard) { sx[i] += ddx; sy[i] += ddy; } }
+  }
+}
+function buildGroups(L) {
+  const gs = [];
+  for (let a = 0; a < units.length; a += L.size) {
+    const b = Math.min(units.length, a + L.size);
+    let mx = 0, my = 0;
+    for (let i = a; i < b; i++) { mx += units[i].cx; my += units[i].cy; }
+    mx /= b - a; my /= b - a;
+    let r = 0;
+    for (let i = a; i < b; i++) r = Math.max(r, Math.hypot(units[i].cx - mx, units[i].cy - my) + FORMATIONS[units[i].form].radius);
+    gs.push({a, b, x: mx, y: my, r});
+  }
+  return gs;
+}
+let dbgGroups = [];
+function collide(dt) {
+  const f = Math.min(1, dt * 60);
+  dbgGroups = [];
+  for (let li = 0; li < LEVELS.length; li++) {
+    const L = LEVELS[li];
+    for (let it = 0, n = L.iter || 1; it < n; it++) {
+      const gs = buildGroups(L);
+      if (it === 0) dbgGroups.push(gs);
+      // 같은 상위 그룹 안의 형제끼리만 비교 (상위는 상위 레벨이 담당)
+      for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++) {
+        const A = gs[i], B = gs[j];
+        if (Math.floor(A.a / L.parent) !== Math.floor(B.a / L.parent)) continue;
+        let dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy);
+        const pen = A.r + B.r - d - L.allow * Math.min(A.r, B.r);
+        if (pen <= 0) continue;
+        if (d < 1e-3) { dx = 1; dy = 0; d = 1; }
+        const nx = dx / d, ny = dy / d, wa = A.b - A.a, wb = B.b - B.a;
+        const push = pen * Math.min(1, L.k * f);
+        const pa = push * wb / (wa + wb), pb = push * wa / (wa + wb);   // 큰 쪽이 덜 밀림
+        shiftUnits(A.a, A.b, -nx * pa, -ny * pa, L.hard);
+        shiftUnits(B.a, B.b, nx * pb, ny * pb, L.hard);
+      }
+    }
+  }
+}
 
 /* ---------- 업데이트 ---------- */
 const BG = 0xff1a1712, GRID = 0xff221f19;
@@ -131,6 +195,7 @@ function update(dt) {
     // 부대 중심 = 병사 평균(샘플 10명) 대신 목표 앵커로 서서히 접근
     u.cx += (u.dx - u.cx) * Math.min(1, dt * 3); u.cy += (u.dy - u.cy) * Math.min(1, dt * 3);
   }
+  collide(dt);
   const step = 60 * dt;
   for (let i = 0; i < N; i++) {
     const ddx = tx[i] - sx[i], ddy = ty[i] - sy[i];
@@ -164,6 +229,11 @@ function render() {
   }
   ctx.putImageData(img, 0, 0);
 
+  if (showDebug) {
+    ctx.lineWidth = 1;
+    dbgGroups.forEach((gs, li) => { ctx.strokeStyle = LEVELS[li].color; for (const g of gs) {
+      const [x, y] = toScreen(g.x, g.y); ctx.beginPath(); ctx.arc(x, y, g.r * zoom, 0, 6.2832); ctx.stroke(); } });
+  }
   if (selected) {  // 선택 표시 (원 + 목적지)
     const u = selected, [x, y] = toScreen(u.cx, u.cy), r = (FORMATIONS[u.form].radius + 4) * zoom;
     ctx.strokeStyle = '#f0d98a'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
@@ -228,7 +298,8 @@ cv.addEventListener('wheel', e => {
   zoom = Math.max(0.1, Math.min(8, zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
   camX = wx - e.clientX / zoom; camY = wy - e.clientY / zoom;
 }, {passive: false});
-addEventListener('keydown', e => { if (e.key === 'Escape') { selected = null; hideMenu(); } });
+addEventListener('keydown', e => { if (e.key === 'g' || e.key === 'G') showDebug = !showDebug;
+  if (e.key === 'Escape') { selected = null; hideMenu(); } });
 
 document.getElementById('add').onclick = () => spawn(10);
 document.getElementById('add10').onclick = () => spawn(100);
