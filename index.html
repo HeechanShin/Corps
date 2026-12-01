@@ -31,7 +31,7 @@
   <button class="btn" id="reset">초기화</button>
 </div>
 <div id="menu"><h3>진형 선택</h3><div class="grid" id="grid"></div></div>
-<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 휠: 확대/축소 · G: 충돌 범위 보기 (청록=부대 rough / 녹색=천명 soft / 적색=만명 hard)</div>
+<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 휠: 확대/축소 · G: 충돌 범위 보기 (청록=백부장 rough / 녹색=천부장 soft / 적색=만부장 hard)</div>
 <script>
 'use strict';
 const UNIT_SIZE = 100;
@@ -131,14 +131,15 @@ function fitCamera() {
 const toScreen = (x, y) => [(x - camX) * zoom, (y - camY) * zoom];
 const toWorld = (x, y) => [x / zoom + camX, y / zoom + camY];
 
-/* ---------- 충돌: 계층별 강도 ----------
-   부대(100명) rough : 겹침 크게 허용, 앵커/목표만 약하게 밀어냄
-   천명 그룹  soft  : 약간 겹침 허용, 앵커/목표를 부드럽게 밀어냄 (병사는 따라 이동)
-   만명 그룹  hard  : 겹침 불허, 병사 위치까지 즉시 분리 */
+/* ---------- 지휘관 기반 충돌 ----------
+   백부장 = 부대 앵커.  천부장 = 소속 백부장들의 중심.  만부장 = 소속 천부장들의 중심.
+   백부장: 반지름 고정값, 겹침 허용 (rough)
+   천부장: 반지름 = 백부장 위치 표준편차 × 0.5, 약하게 밀어냄 (soft)
+   만부장: 반지름 = 천부장 위치 표준편차 × 1.0, 서로 hard하게 분리 (병사 위치까지 즉시 이동) */
 const LEVELS = [
-  {name: '부대', size: 1,    parent: G1,  allow: 0.55, k: 0.10, hard: false, color: '#5ac8e8'},
-  {name: '천명', size: G1,   parent: G2,  allow: 0.25, k: 0.30, hard: false, color: '#7ad06a'},
-  {name: '만명', size: G2,   parent: 1e9, allow: 0.00, k: 1.00, hard: true,  color: '#e07a7a', iter: 4},
+  {name: '백부장', size: 1,  parent: G1,  fixed: 26, allow: 0.5, k: 0.10, hard: false, color: '#5ac8e8'},
+  {name: '천부장', size: G1, parent: G2,  std: 0.5,  allow: 0.0, k: 0.30, hard: false, color: '#7ad06a'},
+  {name: '만부장', size: G2, parent: 1e9, std: 1.0,  allow: 0.0, k: 1.00, hard: true,  color: '#e07a7a', iter: 4},
 ];
 let showDebug = false;
 function shiftUnits(a, b, ddx, ddy, hard) {
@@ -148,16 +149,28 @@ function shiftUnits(a, b, ddx, ddy, hard) {
     for (let i = u.first; i < e; i++) { tx[i] += ddx; ty[i] += ddy; if (hard) { sx[i] += ddx; sy[i] += ddy; } }
   }
 }
+function center(pts) {
+  let x = 0, y = 0; for (const p of pts) { x += p[0]; y += p[1]; }
+  return [x / pts.length, y / pts.length];
+}
+function stdDev(pts, c) {   // 중심에서의 평균 제곱거리의 제곱근
+  let v = 0; for (const p of pts) v += (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2;
+  return Math.sqrt(v / pts.length);
+}
 function buildGroups(L) {
   const gs = [];
   for (let a = 0; a < units.length; a += L.size) {
     const b = Math.min(units.length, a + L.size);
-    let mx = 0, my = 0;
-    for (let i = a; i < b; i++) { mx += units[i].cx; my += units[i].cy; }
-    mx /= b - a; my /= b - a;
-    let r = 0;
-    for (let i = a; i < b; i++) r = Math.max(r, Math.hypot(units[i].cx - mx, units[i].cy - my) + FORMATIONS[units[i].form].radius);
-    gs.push({a, b, x: mx, y: my, r});
+    if (L.size === 1) { const u = units[a]; gs.push({a, b, x: u.cx, y: u.cy, r: L.fixed}); continue; }
+    let children = [];                      // 하위 지휘관들의 위치
+    if (L.size === G1) for (let i = a; i < b; i++) children.push([units[i].cx, units[i].cy]);
+    else for (let t = a; t < b; t += G1) {  // 천부장 위치들
+      const tb = Math.min(b, t + G1), pts = [];
+      for (let i = t; i < tb; i++) pts.push([units[i].cx, units[i].cy]);
+      children.push(center(pts));
+    }
+    const c = center(children);
+    gs.push({a, b, x: c[0], y: c[1], r: Math.max(20, stdDev(children, c) * L.std)});
   }
   return gs;
 }
