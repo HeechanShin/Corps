@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Corps - 병력 운용</title>
+<style>
+  html,body{margin:0;height:100%;background:#12151a;overflow:hidden;font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:#e8d9a8;user-select:none}
+  canvas{display:block;position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:none}
+  #hud{position:absolute;left:8px;top:8px;padding:8px 12px;font-size:13px;line-height:1.6;background:rgba(18,21,26,.8);border:2px solid #8a6a32;pointer-events:none}
+  #tools{position:absolute;right:8px;top:8px;display:flex;gap:6px}
+  .btn{font:inherit;font-size:13px;color:#e8d9a8;cursor:pointer;border:0;padding:8px 12px;background:#2a3038;border:2px solid #8a6a32;box-shadow:inset 0 0 0 1px #11141a,inset 0 -3px 0 #1b2027}
+  .btn:hover{filter:brightness(1.3)}
+  #menu{position:absolute;display:none;width:236px;padding:34px 26px 26px;box-sizing:border-box;
+    background:#1c2128 url(assets/panel.png) center/100% 100% no-repeat;image-rendering:pixelated;
+    box-shadow:0 0 0 2px #8a6a32;z-index:5}
+  #menu h3{margin:0 0 8px;text-align:center;font-size:14px;letter-spacing:1px;color:#f0d98a}
+  #menu .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  #menu .btn{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px}
+  #menu .btn.on{filter:brightness(1.5);border-color:#f0d98a}
+  #menu canvas{position:static;width:48px;height:48px;background:#10141a}
+  #help{position:absolute;left:8px;bottom:8px;font-size:12px;color:#b9a972;pointer-events:none;text-shadow:0 1px 0 #000}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<div id="tools">
+  <button class="btn" id="add">+ 1000명 (10부대)</button>
+  <button class="btn" id="add10">+ 1만 명</button>
+  <button class="btn" id="reset">초기화</button>
+</div>
+<div id="menu"><h3>진형 선택</h3><div class="grid" id="grid"></div></div>
+<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 휠: 확대/축소</div>
+<script>
+'use strict';
+const UNIT_SIZE = 100;
+const WORLD = 6000;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W = 0, H = 0, img, buf32;
+
+function resize() {
+  W = cv.width = innerWidth; H = cv.height = innerHeight;
+  img = ctx.createImageData(W, H); buf32 = new Uint32Array(img.data.buffer);
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- 진형 정의: 100개 슬롯의 로컬 좌표 (앞쪽 = -y) ---------- */
+const SP = 2.2; // 병사 간격
+function rng(seed){return()=>((seed=Math.imul(seed^seed>>>15,1|seed)+0x6D2B79F5|0),((seed^seed>>>7)>>>0)/4294967296)}
+const FORMATIONS = {
+  line:   {name:'횡대', gen(){const o=[];for(let r=0;r<2;r++)for(let i=0;i<50;i++)o.push([(i-24.5)*SP,r*SP]);return o}},
+  column: {name:'종대', gen(){const o=[];for(let r=0;r<25;r++)for(let i=0;i<4;i++)o.push([(i-1.5)*SP,r*SP]);return o}},
+  square: {name:'방진', gen(){const o=[];for(let r=0;r<10;r++)for(let i=0;i<10;i++)o.push([(i-4.5)*SP,(r-4.5)*SP]);return o}},
+  wedge:  {name:'쐐기', gen(){const o=[];let r=0;while(o.length<UNIT_SIZE){for(let i=0;i<=r&&o.length<UNIT_SIZE;i++)o.push([(i-r/2)*SP*1.2,r*SP*0.9]);r++}return o}},
+  circle: {name:'원진', gen(){const o=[[0,0]];let ring=1;while(o.length<UNIT_SIZE){const n=Math.min(Math.round(ring*6.4),UNIT_SIZE-o.length);for(let i=0;i<n;i++){const a=i/n*Math.PI*2;o.push([Math.cos(a)*ring*SP,Math.sin(a)*ring*SP])}ring++}return o}},
+  scatter:{name:'산개', gen(){const r=rng(7),o=[];for(let i=0;i<UNIT_SIZE;i++){const a=r()*6.283,d=Math.sqrt(r())*14*SP;o.push([Math.cos(a)*d,Math.sin(a)*d])}return o}},
+};
+for (const k in FORMATIONS) { const f = FORMATIONS[k]; f.slots = f.gen(); f.radius = Math.max(...f.slots.map(s=>Math.hypot(s[0],s[1]))) + 3; }
+
+/* ---------- 병사 / 부대 데이터 (typed array) ---------- */
+let CAP = 400000, N = 0;
+const sx = new Float32Array(CAP), sy = new Float32Array(CAP);   // 위치
+const tx = new Float32Array(CAP), ty = new Float32Array(CAP);   // 목표 슬롯
+const sv = new Float32Array(CAP * 2);                           // 개별 속도 편차용 (미사용 여유)
+const sph = new Float32Array(CAP);                              // 개체별 속도 계수
+const units = [];
+const COLORS = [0xff4aa0ff, 0xff5ac8e8, 0xff7ad06a, 0xffd0b04a, 0xffe07a7a, 0xffc88ae8]; // ABGR
+
+function makeUnit(cx, cy, form) {
+  const u = {id: units.length, first: N, cx, cy, dx: cx, dy: cy, face: 0, form, speed: 0.9, color: COLORS[units.length % COLORS.length]};
+  const slots = FORMATIONS[form].slots;
+  for (let i = 0; i < UNIT_SIZE; i++) {
+    sx[N] = cx + slots[i][0]; sy[N] = cy + slots[i][1];
+    tx[N] = sx[N]; ty[N] = sy[N]; sph[N] = 0.85 + Math.random() * 0.3; N++;
+  }
+  units.push(u); return u;
+}
+
+function spawn(count) {
+  const cols = Math.ceil(Math.sqrt(units.length + count));
+  for (let k = 0; k < count && N + UNIT_SIZE <= CAP; k++) {
+    const i = units.length;
+    makeUnit(200 + (i % cols) * 70, 200 + Math.floor(i / cols) * 70, 'square');
+  }
+  fitCamera();
+}
+function resetAll(){ N = 0; units.length = 0; selected = null; hideMenu(); spawn(40); }
+
+/* ---------- 진형 적용: 슬롯 위치 계산 + 순서 매칭 ---------- */
+const tmpIdx = new Uint16Array(UNIT_SIZE);
+function applyFormation(u, form, face) {
+  u.form = form; if (face !== undefined) u.face = face;
+  const slots = FORMATIONS[form].slots, c = Math.cos(u.face), s = Math.sin(u.face);
+  // 슬롯의 월드 좌표 (로컬 -y가 진행방향이 되도록 face+90° 보정)
+  const wx = new Float32Array(UNIT_SIZE), wy = new Float32Array(UNIT_SIZE);
+  const rot = u.face + Math.PI / 2, rc = Math.cos(rot), rs = Math.sin(rot);
+  for (let i = 0; i < UNIT_SIZE; i++) {
+    const [lx, ly] = slots[i];
+    wx[i] = u.dx + lx * rc - ly * rs; wy[i] = u.dy + lx * rs + ly * rc;
+  }
+  // 병사/슬롯을 같은 축으로 정렬해 짝지음 → 이동 시 교차 최소화
+  const ax = Math.cos(u.face), ay = Math.sin(u.face), bx = -ay, by = ax;
+  const key = (x, y) => (x * ax + y * ay) * 1000 + (x * bx + y * by);
+  const sold = Array.from({length: UNIT_SIZE}, (_, i) => u.first + i)
+    .sort((a, b) => key(sx[a], sy[a]) - key(sx[b], sy[b]));
+  const slotIdx = Array.from({length: UNIT_SIZE}, (_, i) => i)
+    .sort((a, b) => key(wx[a], wy[a]) - key(wx[b], wy[b]));
+  for (let i = 0; i < UNIT_SIZE; i++) { tx[sold[i]] = wx[slotIdx[i]]; ty[sold[i]] = wy[slotIdx[i]]; }
+}
+function orderMove(u, x, y) {
+  const a = Math.atan2(y - u.dy, x - u.dx);
+  u.dx = x; u.dy = y; applyFormation(u, u.form, Math.hypot(x - u.cx, y - u.cy) > 8 ? a : u.face);
+}
+
+/* ---------- 카메라 ---------- */
+let camX = 0, camY = 0, zoom = 1;
+function fitCamera() {
+  const rows = Math.ceil(units.length / Math.ceil(Math.sqrt(units.length)));
+  const span = Math.ceil(Math.sqrt(units.length)) * 70 + 300;
+  zoom = Math.max(0.25, Math.min(3, Math.min(W, H) / Math.max(span, 400)));
+  camX = span / 2 - W / 2 / zoom; camY = span / 2 - H / 2 / zoom;
+}
+const toScreen = (x, y) => [(x - camX) * zoom, (y - camY) * zoom];
+const toWorld = (x, y) => [x / zoom + camX, y / zoom + camY];
+
+/* ---------- 업데이트 ---------- */
+const BG = 0xff1a1712, GRID = 0xff221f19;
+function update(dt) {
+  for (const u of units) {
+    // 부대 중심 = 병사 평균(샘플 10명) 대신 목표 앵커로 서서히 접근
+    u.cx += (u.dx - u.cx) * Math.min(1, dt * 3); u.cy += (u.dy - u.cy) * Math.min(1, dt * 3);
+  }
+  const step = 60 * dt;
+  for (let i = 0; i < N; i++) {
+    const ddx = tx[i] - sx[i], ddy = ty[i] - sy[i];
+    const d2 = ddx * ddx + ddy * ddy;
+    if (d2 < 0.0004) continue;
+    const d = Math.sqrt(d2), v = Math.min(d, step * sph[i] * 1.4 + d * 0.04);
+    sx[i] += ddx / d * v; sy[i] += ddy / d * v;
+  }
+}
+
+/* ---------- 렌더 ---------- */
+let selected = null;
+const SEL = 0xffffffff;
+function render() {
+  buf32.fill(BG);
+  // 월드 격자 (500 단위)
+  const g = 500;
+  for (let gx = Math.ceil(camX / g) * g; gx < camX + W / zoom; gx += g) { const px = ((gx - camX) * zoom) | 0; if (px >= 0 && px < W) for (let y = 0; y < H; y++) buf32[y * W + px] = GRID; }
+  for (let gy = Math.ceil(camY / g) * g; gy < camY + H / zoom; gy += g) { const py = ((gy - camY) * zoom) | 0; if (py >= 0 && py < H) buf32.fill(GRID, py * W, py * W + W); }
+
+  const size = Math.max(1, Math.round(zoom * 1.2));
+  for (const u of units) {
+    const col = u === selected ? 0xffffffff : u.color;
+    const end = u.first + UNIT_SIZE;
+    for (let i = u.first; i < end; i++) {
+      const px = ((sx[i] - camX) * zoom) | 0, py = ((sy[i] - camY) * zoom) | 0;
+      if (px < 0 || py < 0 || px + size > W || py + size > H) continue;
+      if (size === 1) buf32[py * W + px] = col;
+      else for (let yy = 0; yy < size; yy++) { const o = (py + yy) * W + px; for (let xx = 0; xx < size; xx++) buf32[o + xx] = col; }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  if (selected) {  // 선택 표시 (원 + 목적지)
+    const u = selected, [x, y] = toScreen(u.cx, u.cy), r = (FORMATIONS[u.form].radius + 4) * zoom;
+    ctx.strokeStyle = '#f0d98a'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+    ctx.strokeRect((x - r) | 0 + .5, (y - r) | 0 + .5, r * 2, r * 2); ctx.setLineDash([]);
+    if (Math.hypot(u.dx - u.cx, u.dy - u.cy) > 6) {
+      const [ex, ey] = toScreen(u.dx, u.dy);
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.strokeRect(ex - 3, ey - 3, 6, 6);
+    }
+  }
+}
+
+/* ---------- 입력 ---------- */
+const menu = document.getElementById('menu'), grid = document.getElementById('grid');
+for (const k in FORMATIONS) {
+  const b = document.createElement('button'); b.className = 'btn'; b.dataset.k = k;
+  const pc = document.createElement('canvas'); pc.width = pc.height = 24;
+  const pctx = pc.getContext('2d'); pctx.fillStyle = '#e8d9a8';
+  const f = FORMATIONS[k], sc = 10 / f.radius * 1.0;
+  for (const [lx, ly] of f.slots) pctx.fillRect(Math.round(12 + lx * sc * 1.0), Math.round(12 + (ly - 0) * sc * 1.0), 1, 1);
+  b.append(pc, f.name);
+  b.onclick = e => { e.stopPropagation(); if (selected) { applyFormation(selected, k); markMenu(); hideMenu(); } };
+  grid.append(b);
+}
+function markMenu(){ for (const b of grid.children) b.classList.toggle('on', selected && b.dataset.k === selected.form); }
+function showMenu(sxp, syp) {
+  markMenu(); menu.style.display = 'block';
+  menu.style.left = Math.min(Math.max(8, sxp + 24), innerWidth - 244) + 'px';
+  menu.style.top = Math.min(Math.max(8, syp - 60), innerHeight - 250) + 'px';
+}
+function hideMenu(){ menu.style.display = 'none'; }
+menu.addEventListener('pointerdown', e => e.stopPropagation());
+
+function pickUnit(wx, wy) {
+  let best = null, bd = 1e9;
+  for (const u of units) {
+    const d = Math.hypot(wx - u.cx, wy - u.cy), r = FORMATIONS[u.form].radius + 6 / zoom;
+    if (d < r && d < bd) { bd = d; best = u; }
+  }
+  return best;
+}
+
+let drag = null;
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); drag = {x: e.clientX, y: e.clientY, cx: camX, cy: camY, moved: false}; });
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
+  if (drag.moved) { camX = drag.cx - dx / zoom; camY = drag.cy - dy / zoom; }
+});
+cv.addEventListener('pointerup', e => {
+  if (!drag) return; const d = drag; drag = null;
+  if (d.moved) return;
+  const [wx, wy] = toWorld(e.clientX, e.clientY), hit = pickUnit(wx, wy);
+  if (hit) { selected = hit; showMenu(e.clientX, e.clientY); }
+  else if (selected && menu.style.display === 'none') orderMove(selected, wx, wy);
+  else { hideMenu(); if (!selected) return; menu.style.display === 'none'; }
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const [wx, wy] = toWorld(e.clientX, e.clientY);
+  zoom = Math.max(0.1, Math.min(8, zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  camX = wx - e.clientX / zoom; camY = wy - e.clientY / zoom;
+}, {passive: false});
+addEventListener('keydown', e => { if (e.key === 'Escape') { selected = null; hideMenu(); } });
+
+document.getElementById('add').onclick = () => spawn(10);
+document.getElementById('add10').onclick = () => spawn(100);
+document.getElementById('reset').onclick = resetAll;
+
+/* ---------- 메인 루프 ---------- */
+const hud = document.getElementById('hud');
+let last = performance.now(), fps = 60, hudT = 0;
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t; fps += (1 / Math.max(dt, 1e-3) - fps) * 0.05;
+  update(dt); render();
+  if ((hudT += dt) > 0.25) { hudT = 0; hud.innerHTML = `병력 <b>${N.toLocaleString()}</b>명 · ${units.length.toLocaleString()}부대<br>FPS ${fps.toFixed(0)} · 배율 ${zoom.toFixed(2)}x` + (selected ? `<br>선택: ${selected.id + 1}번 부대 (${FORMATIONS[selected.form].name})` : ''); }
+  requestAnimationFrame(frame);
+}
+spawn(40);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
