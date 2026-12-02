@@ -137,7 +137,7 @@ impl World {
                 let Some(c) = c else { *o = Order::default(); continue };   // 전멸
                 cen[lvl][n] = c;
                 let d = (o.gx - c.0).hypot(o.gy - c.1);
-                if busy[lvl][n] { o.stuck = 0.0; o.prev = f32::MAX; continue; }   // 교전 중에는 도착·포기 판정 보류
+                if o.attack && busy[lvl][n] { o.stuck = 0.0; o.prev = f32::MAX; continue; }   // (공격 명령만: 일반 이동은 교전과 무관하게 도착하면 끝)   // 교전 중에는 도착·포기 판정 보류
                 if d < 0.5 { *o = Order::default(); continue; }
                 // 지형이 있으면 흐름장 방향과 (길을 따라 잰) 남은 거리. 돌아가는 길에서는 직선거리가 늘어도 진전으로 봐야 한다
                 let flow = if self.use_flow { self.pathing.direction(&self.terrain, lvl + 1, c.0, c.1, o.gx, o.gy) } else { None };

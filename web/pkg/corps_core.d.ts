@@ -8,6 +8,12 @@ export class Core {
   hp_summary(): Float32Array;
   order_move(ui: number, x: number, y: number): void;
   set_attack(v: boolean): void;
+  /**
+   * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+   * 부대 사이 국소 회피 on/off (기본 켜짐)
+   * 두 군단(0=왼쪽·진영0, 1=오른쪽·진영1)을 마주 보게 배치 (각 1만 명)
+   */
+  setup_duel(separation: number): void;
   unit_alive(ui: number): number;
   unit_count(): number;
   alive_count(): number;
@@ -16,6 +22,7 @@ export class Core {
    */
   attack_move(ui: number, x: number, y: number): void;
   clear_order(level: number, idx: number): void;
+  corps_alive(corps: number): number;
   follow_step(dt: number): void;
   local_avoid(): boolean;
   /**
@@ -89,10 +96,6 @@ export class Core {
    * 부대의 이동은 자기·천부장·만부장 명령 방향의 가중 평균 (가중치는 set_intent_weights)
    */
   order_move_node(level: number, idx: number, x: number, y: number): void;
-  /**
-   * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
-   * 부대 사이 국소 회피 on/off (기본 켜짐)
-   */
   set_local_avoid(v: boolean): void;
   /**
    * 접근 시 걷는 대신 달려감 (기본 꺼짐)
@@ -118,6 +121,10 @@ export class Core {
    * 전 병사 + 앞으로 생길 병사의 능력치를 통일 (체력은 가득 채움)
    */
   set_default_stats(hp: number, attack: number, interval: number): void;
+  /**
+   * 수칙: 천부장 그룹 생존 비율이 이 값 아래면 후퇴 (0 = 없음)
+   */
+  set_retreat_ratio(corps: number, r: number): void;
   set_soldier_stats(i: number, hp: number, attack: number, interval: number): void;
   set_switch_margin(v: number): void;
   soldier_collision(): boolean;
@@ -190,6 +197,7 @@ export class Core {
    * 부대 색 팔레트 (RGB 6색 = 18바이트)
    */
   palette(): Uint8Array;
+  plan_id(corps: number): number;
   sph_ptr(): number;
   cohesion(): boolean;
   contacts(): bigint;
@@ -198,10 +206,15 @@ export class Core {
    */
   hull_gap(level: number, a: number, b: number): number;
   range_of(level: number, idx: number): number;
+  /**
+   * 작전 id: 0 없음 1 돌진 2 방어 후 반격 3 측면 기동 4 양익 포위 5 유인 후 역습
+   */
+  set_plan(corps: number, id: number): void;
   set_roam(v: boolean): void;
   sim_time(): number;
   use_flow(): boolean;
   pick_unit(wx: number, wy: number, zoom: number): number;
+  static plan_name(id: number): string;
   /**
    * 사망 처리 on/off (체력 0 이면 전투에서 빠지고 사라짐). 기본 켜짐
    */
@@ -254,6 +267,7 @@ export interface InitOutput {
   readonly core_cohesion: (a: number) => number;
   readonly core_color_by_faction: (a: number) => number;
   readonly core_contacts: (a: number) => bigint;
+  readonly core_corps_alive: (a: number, b: number) => number;
   readonly core_damage_total: (a: number) => number;
   readonly core_death: (a: number) => number;
   readonly core_deaths_total: (a: number) => number;
@@ -277,6 +291,8 @@ export interface InitOutput {
   readonly core_palette: (a: number) => [number, number];
   readonly core_ph_ptr: (a: number) => number;
   readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
+  readonly core_plan_id: (a: number, b: number) => number;
+  readonly core_plan_name: (a: number) => [number, number];
   readonly core_range_of: (a: number, b: number, c: number) => number;
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
@@ -297,7 +313,9 @@ export interface InitOutput {
   readonly core_set_intent_weights: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_local_avoid: (a: number, b: number) => void;
   readonly core_set_noise: (a: number, b: number) => void;
+  readonly core_set_plan: (a: number, b: number, c: number) => void;
   readonly core_set_range: (a: number, b: number, c: number, d: number) => void;
+  readonly core_set_retreat_ratio: (a: number, b: number, c: number) => void;
   readonly core_set_roam: (a: number, b: number) => void;
   readonly core_set_soldier_approach: (a: number, b: number) => void;
   readonly core_set_soldier_collision: (a: number, b: number) => void;
@@ -309,6 +327,7 @@ export interface InitOutput {
   readonly core_set_time_scale: (a: number, b: number) => void;
   readonly core_set_unit_stats: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_set_use_flow: (a: number, b: number) => void;
+  readonly core_setup_duel: (a: number, b: number) => void;
   readonly core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_sim_time: (a: number) => number;
   readonly core_soldier_approach: (a: number) => number;

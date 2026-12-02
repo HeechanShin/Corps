@@ -115,6 +115,16 @@ impl Core {
     // ----- 지형 (위계별 LOD): 종류 0 평지 1 진흙(×0.7) 2 늪(×0.4) 3 작은 장애물 4 중간 장애물 5 큰 장애물 -----
     /// 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
     /// 부대 사이 국소 회피 on/off (기본 켜짐)
+    // ----- 작전(교전 수칙): 군단 m 이 작전을 고르면 천부장 그룹들에게 역할과 단계별 명령을 낸다 -----
+    /// 두 군단(0=왼쪽·진영0, 1=오른쪽·진영1)을 마주 보게 배치 (각 1만 명)
+    pub fn setup_duel(&mut self, separation: f32) { self.w.setup_duel(separation); }
+    /// 작전 id: 0 없음 1 돌진 2 방어 후 반격 3 측면 기동 4 양익 포위 5 유인 후 역습
+    pub fn set_plan(&mut self, corps: usize, id: u8) { self.w.set_plan(corps, crate::tactics::Plan::from_id(id)); }
+    pub fn plan_id(&self, corps: usize) -> u8 { self.w.plan_of(corps).id() }
+    pub fn plan_name(id: u8) -> String { crate::tactics::Plan::from_id(id).name().to_string() }
+    /// 수칙: 천부장 그룹 생존 비율이 이 값 아래면 후퇴 (0 = 없음)
+    pub fn set_retreat_ratio(&mut self, corps: usize, r: f32) { self.w.set_retreat_ratio(corps, r); }
+    pub fn corps_alive(&self, corps: usize) -> u32 { self.w.corps_alive(corps) }
     pub fn set_local_avoid(&mut self, v: bool) { self.w.local_avoid = v; }
     pub fn local_avoid(&self) -> bool { self.w.local_avoid }
     pub fn set_use_flow(&mut self, v: bool) { self.w.use_flow = v; }

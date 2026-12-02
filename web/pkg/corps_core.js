@@ -99,6 +99,15 @@ export class Core {
         wasm.core_set_attack(this.__wbg_ptr, v);
     }
     /**
+     * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+     * 부대 사이 국소 회피 on/off (기본 켜짐)
+     * 두 군단(0=왼쪽·진영0, 1=오른쪽·진영1)을 마주 보게 배치 (각 1만 명)
+     * @param {number} separation
+     */
+    setup_duel(separation) {
+        wasm.core_setup_duel(this.__wbg_ptr, separation);
+    }
+    /**
      * @param {number} ui
      * @returns {number}
      */
@@ -135,6 +144,14 @@ export class Core {
      */
     clear_order(level, idx) {
         wasm.core_clear_order(this.__wbg_ptr, level, idx);
+    }
+    /**
+     * @param {number} corps
+     * @returns {number}
+     */
+    corps_alive(corps) {
+        const ret = wasm.core_corps_alive(this.__wbg_ptr, corps);
+        return ret >>> 0;
     }
     /**
      * @param {number} dt
@@ -399,8 +416,6 @@ export class Core {
         wasm.core_order_move_node(this.__wbg_ptr, level, idx, x, y);
     }
     /**
-     * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
-     * 부대 사이 국소 회피 on/off (기본 켜짐)
      * @param {boolean} v
      */
     set_local_avoid(v) {
@@ -513,6 +528,14 @@ export class Core {
      */
     set_default_stats(hp, attack, interval) {
         wasm.core_set_default_stats(this.__wbg_ptr, hp, attack, interval);
+    }
+    /**
+     * 수칙: 천부장 그룹 생존 비율이 이 값 아래면 후퇴 (0 = 없음)
+     * @param {number} corps
+     * @param {number} r
+     */
+    set_retreat_ratio(corps, r) {
+        wasm.core_set_retreat_ratio(this.__wbg_ptr, corps, r);
     }
     /**
      * @param {number} i
@@ -761,6 +784,14 @@ export class Core {
         return v1;
     }
     /**
+     * @param {number} corps
+     * @returns {number}
+     */
+    plan_id(corps) {
+        const ret = wasm.core_plan_id(this.__wbg_ptr, corps);
+        return ret;
+    }
+    /**
      * @returns {number}
      */
     sph_ptr() {
@@ -802,6 +833,14 @@ export class Core {
         return ret;
     }
     /**
+     * 작전 id: 0 없음 1 돌진 2 방어 후 반격 3 측면 기동 4 양익 포위 5 유인 후 역습
+     * @param {number} corps
+     * @param {number} id
+     */
+    set_plan(corps, id) {
+        wasm.core_set_plan(this.__wbg_ptr, corps, id);
+    }
+    /**
      * @param {boolean} v
      */
     set_roam(v) {
@@ -830,6 +869,22 @@ export class Core {
     pick_unit(wx, wy, zoom) {
         const ret = wasm.core_pick_unit(this.__wbg_ptr, wx, wy, zoom);
         return ret;
+    }
+    /**
+     * @param {number} id
+     * @returns {string}
+     */
+    static plan_name(id) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.core_plan_name(id);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
     }
     /**
      * 사망 처리 on/off (체력 0 이면 전투에서 빠지고 사라짐). 기본 켜짐

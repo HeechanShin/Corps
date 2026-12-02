@@ -8,6 +8,7 @@ pub mod raster;
 pub mod pack;
 pub mod path;
 pub mod rng;
+pub mod tactics;
 pub mod target;
 pub mod terrain;
 pub mod world;

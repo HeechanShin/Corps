@@ -35,6 +35,14 @@
   <button class="btn" id="add10">+ 1만 명</button>
   <button class="btn" id="reset">초기화</button>
 </div>
+<div id="duel" style="position:absolute;right:12px;top:56px;background:#1b2128ee;border:2px solid #8a6a32;padding:8px 10px;font:13px sans-serif;color:#e8dcc0;z-index:5">
+  <b>작전 대결</b> (군단 1만 vs 1만)<br>
+  <label>왼쪽(주황) <select id="planA"></select></label><br>
+  <label>오른쪽(청색) <select id="planB"></select></label><br>
+  <label>후퇴 수칙 <select id="retreat"><option value="0">없음</option><option value="0.5">전력 50% 미만</option><option value="0.3">전력 30% 미만</option></select></label><br>
+  <button class="btn" id="duelGo" style="margin-top:6px">대결 시작</button>
+  <div id="duelInfo" style="margin-top:4px"></div>
+</div>
 <div id="menu"><h3>진형 선택</h3><div class="grid" id="grid"></div></div>
 <div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 1/2/3: 선택 범위(부대/천부장 그룹/군단) · Q → 땅 클릭: 공격 이동(어택땅) · 드래그: 화면 이동 · 스페이스: 자유 이동 on/off · 휠: 확대/축소 · G: 충돌 범위 (청록=백부장 / 녹색=천부장 / 적색=만부장) · C: 응집력 · N: 속도 노이즈 · B: 예시 지형 on/off (진흙·늪=느려짐, 작은/중간/큰 장애물=위계별 통행 제한) · P: 길찾기(흐름장) on/off · V: 국소 회피 on/off · X: 모든 명령 해제</div>
 <div id="err"></div>
@@ -239,6 +247,22 @@ speedBtn.onclick = () => { timeScale = timeScale >= 8 ? 1 : timeScale * 2; core.
 document.getElementById('fit').onclick = fitCamera;
 document.getElementById('add').onclick = () => core.spawn(10);
 document.getElementById('add10').onclick = () => core.spawn(100);
+/* ---------- 작전 대결 ---------- */
+const PLAN_NAMES = ['돌진', '방어 후 반격', '측면 기동', '양익 포위', '유인 후 역습'];
+for (const id of ['planA', 'planB']) { const s = document.getElementById(id); PLAN_NAMES.forEach((n, i) => s.add(new Option(n, i + 1))); }
+document.getElementById('planB').value = 3;
+document.getElementById('duelGo').onclick = () => {
+  core.setup_duel(2500); core.set_roam(false); core.set_color_by_faction(true); core.set_time_scale(timeScale = 2); selected = -1; hideMenu();
+  const r = +document.getElementById('retreat').value;
+  core.set_retreat_ratio(0, r); core.set_retreat_ratio(1, r);
+  core.set_plan(0, +document.getElementById('planA').value); core.set_plan(1, +document.getElementById('planB').value);
+  window.__corps.setView(0, 0, 0.3);
+  speedBtn.textContent = '배속 ×2'; roamBtn.textContent = '자유 이동: OFF';
+};
+setInterval(() => {
+  const a = core.corps_alive(0), b = core.corps_alive(1);
+  if (core.unit_count() >= 200) document.getElementById('duelInfo').textContent = `생존 주황 ${a.toLocaleString()} · 청색 ${b.toLocaleString()}${a === 0 || b === 0 ? ' — 종료' : ''}`;
+}, 500);
 document.getElementById('reset').onclick = () => { core.reset(); selected = -1; hideMenu(); core.spawn(40); fitCamera(); };
 addEventListener('keydown', e => {
   if (e.key === ' ') { e.preventDefault(); roamBtn.click(); }

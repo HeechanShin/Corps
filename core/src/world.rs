@@ -140,6 +140,9 @@ pub struct World {
     pub use_flow: bool,
     /// 부대 사이 국소 회피 (아군끼리 예측 충돌 시 비켜 가고, 앞 부대가 막히면 속도를 맞춰 줄을 섬). 기본 켜짐
     pub local_avoid: bool,
+    /// 군단별 작전 상태 (작전 없음이면 기존대로 직접 명령만)
+    pub tac: Vec<crate::tactics::TacState>,
+    pub(crate) tac_clock: f32,
     pub(crate) yielded: Vec<bool>,
     pub forms: Vec<Formation>,
     rng: Rng,
@@ -258,6 +261,8 @@ impl World {
             pathing: crate::path::Pather::default(),
             use_flow: true,
             local_avoid: true,
+            tac: Vec::new(),
+            tac_clock: 0.0,
             yielded: Vec::new(),
             forms: formations(),
             rng: Rng::new(seed),
@@ -337,6 +342,7 @@ impl World {
         self.soldier_range.clear(); self.unit_range.clear(); self.g1_range.clear(); self.g2_range.clear();
         self.targets = Targets::default();
         self.units.clear(); self.st1.clear(); self.st2.clear();
+        self.tac.clear(); self.tac_clock = 0.0;
         for o in &mut self.orders { o.clear(); }
         self.g1_detached.clear();
     }
@@ -696,6 +702,7 @@ impl World {
     pub fn update(&mut self, dt: f32) {
         let dt = dt * self.time_scale;
         if self.roam { self.wander(dt); } else {
+            self.update_tactics(dt);
             self.update_commands(dt);
             if self.auto_approach { self.approach(dt); }
         }
