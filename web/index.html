@@ -39,7 +39,8 @@
   <b>작전 대결</b> (군단 1만 vs 1만)<br>
   <label>왼쪽(주황) <select id="planA"></select></label><br>
   <label>오른쪽(청색) <select id="planB"></select></label><br>
-  <label>후퇴 수칙 <select id="retreat"><option value="0">없음</option><option value="0.5">전력 50% 미만</option><option value="0.3">전력 30% 미만</option></select></label><br>
+  <label>왼쪽 수칙 <select id="roeA"></select></label><br>
+  <label>오른쪽 수칙 <select id="roeB"></select></label><br>
   <button class="btn" id="duelGo" style="margin-top:6px">대결 시작</button>
   <div id="duelInfo" style="margin-top:4px"></div>
 </div>
@@ -249,19 +250,20 @@ document.getElementById('add').onclick = () => core.spawn(10);
 document.getElementById('add10').onclick = () => core.spawn(100);
 /* ---------- 작전 대결 ---------- */
 const PLAN_NAMES = ['돌진', '방어 후 반격', '측면 기동', '양익 포위', '유인 후 역습'];
+const ROE_NAMES = ['없음', '부대 교대', '후퇴 (부대 25% · 그룹 40%)', '그룹 지원', '접촉 시 방진', '전부'];
+for (const id of ['roeA', 'roeB']) { const s = document.getElementById(id); ROE_NAMES.forEach((n, i) => s.add(new Option(n, i))); }
 for (const id of ['planA', 'planB']) { const s = document.getElementById(id); PLAN_NAMES.forEach((n, i) => s.add(new Option(n, i + 1))); }
 document.getElementById('planB').value = 3;
 document.getElementById('duelGo').onclick = () => {
   core.setup_duel(2500); core.set_roam(false); core.set_color_by_faction(true); core.set_time_scale(timeScale = 2); selected = -1; hideMenu();
-  const r = +document.getElementById('retreat').value;
-  core.set_retreat_ratio(0, r); core.set_retreat_ratio(1, r);
+  core.set_roe_preset(0, +document.getElementById('roeA').value); core.set_roe_preset(1, +document.getElementById('roeB').value);
   core.set_plan(0, +document.getElementById('planA').value); core.set_plan(1, +document.getElementById('planB').value);
   window.__corps.setView(0, 0, 0.3);
   speedBtn.textContent = '배속 ×2'; roamBtn.textContent = '자유 이동: OFF';
 };
 setInterval(() => {
   const a = core.corps_alive(0), b = core.corps_alive(1);
-  if (core.unit_count() >= 200) document.getElementById('duelInfo').textContent = `생존 주황 ${a.toLocaleString()} · 청색 ${b.toLocaleString()}${a === 0 || b === 0 ? ' — 종료' : ''}`;
+  if (core.unit_count() >= 200) document.getElementById('duelInfo').textContent = `생존 주황 ${a.toLocaleString()} · 청색 ${b.toLocaleString()}${a === 0 || b === 0 ? ' — 종료' : ''}` + (() => { const s = core.roe_stats(); return s.some(v => v) ? ` · 수칙 발동: 부대후퇴 ${s[0]} 그룹후퇴 ${s[1]} 교대 ${s[2]} 지원 ${s[3]}` : ''; })();
 }, 500);
 document.getElementById('reset').onclick = () => { core.reset(); selected = -1; hideMenu(); core.spawn(40); fitCamera(); };
 addEventListener('keydown', e => {

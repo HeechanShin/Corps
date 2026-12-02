@@ -85,12 +85,14 @@ pub struct Order {
     pub active: bool,
     /// 공격 명령(어택땅): 이 단위와 그 하위 전체가 도중에 만나는 적과 교전한다
     pub attack: bool,
+    /// 독립 행동: 이 명령을 받은 단위는 상위 단위(천부장·만부장)의 명령 의도를 따르지 않는다 (후퇴·교대처럼 상관의 공격 의도를 거슬러야 할 때)
+    pub solo: bool,
     pub gx: f32,
     pub gy: f32,
     pub(crate) prev: f32,   // 직전 프레임의 목적지까지 거리 (진전 판정용)
     pub(crate) stuck: f32,  // 진전이 거의 없는 누적 시간
 }
-impl Default for Order { fn default() -> Self { Order { active: false, attack: false, gx: 0.0, gy: 0.0, prev: f32::MAX, stuck: 0.0 } } }
+impl Default for Order { fn default() -> Self { Order { active: false, attack: false, solo: false, gx: 0.0, gy: 0.0, prev: f32::MAX, stuck: 0.0 } } }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Group {
@@ -144,6 +146,15 @@ pub struct World {
     pub tac: Vec<crate::tactics::TacState>,
     pub(crate) tac_clock: f32,
     pub(crate) attack_buf: Vec<(u32, u32)>,
+    /// 수칙(교전 규칙): 부대(백부장) 단위 / 천부장 그룹 단위. 기본은 전부 꺼짐
+    pub roe0: Vec<crate::roe::Roe0>,
+    pub roe1: Vec<crate::roe::Roe1>,
+    /// 후퇴해서 더는 싸우지 않는 부대 / 천부장 그룹 (상위 명령을 따르지 않음)
+    pub retired_u: Vec<bool>,
+    pub retired_g1: Vec<bool>,
+    pub(crate) roe_clock: f32,
+    /// 수칙 발동 횟수: [부대 후퇴, 그룹 후퇴, 교대, 지원]
+    pub roe_stats: [u32; 4],
     pub(crate) yielded: Vec<bool>,
     pub forms: Vec<Formation>,
     rng: Rng,
@@ -265,6 +276,7 @@ impl World {
             tac: Vec::new(),
             tac_clock: 0.0,
             attack_buf: Vec::new(),
+            roe0: Vec::new(), roe1: Vec::new(), retired_u: Vec::new(), retired_g1: Vec::new(), roe_clock: 0.0, roe_stats: [0; 4],
             yielded: Vec::new(),
             forms: formations(),
             rng: Rng::new(seed),
@@ -345,6 +357,7 @@ impl World {
         self.targets = Targets::default();
         self.units.clear(); self.st1.clear(); self.st2.clear();
         self.tac.clear(); self.tac_clock = 0.0;
+        self.roe0.clear(); self.roe1.clear(); self.retired_u.clear(); self.retired_g1.clear(); self.roe_clock = 0.0; self.roe_stats = [0; 4];
         for o in &mut self.orders { o.clear(); }
         self.g1_detached.clear();
     }
@@ -705,6 +718,7 @@ impl World {
         let dt = dt * self.time_scale;
         if self.roam { self.wander(dt); } else {
             self.update_tactics(dt);
+            self.update_roe(dt);
             self.update_commands(dt);
             if self.auto_approach { self.approach(dt); }
         }

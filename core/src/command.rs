@@ -49,12 +49,30 @@ impl World {
         (idx * s, ((idx + 1) * s).min(self.units.len()))
     }
 
+    /// 독립 명령: 상위 단위의 명령 의도를 따르지 않고 이 명령만 따른다 (후퇴·교대)
+    pub fn order_solo(&mut self, level: usize, idx: usize, x: f32, y: f32, attack: bool) {
+        self.issue_order(level, idx, x, y, attack);
+        if let Some(o) = self.orders.get_mut(level).and_then(|v| v.get_mut(idx)) { if o.active { o.solo = true; } }
+        self.sync_orders();
+    }
+
+    /// 이 부대가 따르는 가장 높은 지휘 단위 (0=자기 명령만, 1=천부장까지, 2=만부장까지).
+    /// 후퇴한 부대/그룹이나 독립 명령을 받은 단위는 상위 의도를 따르지 않는다
+    pub(crate) fn top_level(&self, i: usize) -> usize {
+        if self.retired_u.get(i).copied().unwrap_or(false) { return 0; }
+        if self.orders[0][i].active && self.orders[0][i].solo { return 0; }
+        let k = i / G1;
+        if self.retired_g1.get(k).copied().unwrap_or(false) { return 1; }
+        if self.orders[1][k].active && self.orders[1][k].solo { return 1; }
+        2
+    }
+
     fn issue_order(&mut self, level: usize, idx: usize, x: f32, y: f32, attack: bool) {
         if level > 2 { return; }
         let (a, b) = self.node_range(level, idx);
         if a >= b { return; }
         let Some((cx, cy)) = self.group_center(a, b) else { return };
-        self.orders[level][idx] = Order { active: true, attack, gx: x, gy: y, prev: f32::MAX, stuck: 0.0 };
+        self.orders[level][idx] = Order { active: true, attack, solo: false, gx: x, gy: y, prev: f32::MAX, stuck: 0.0 };
         match level {
             0 => self.units[idx].detached = true,       // 직접 명령한 부대는 지휘관 쪽으로 끌어당기지 않음
             1 => self.g1_detached[idx] = true,
@@ -75,8 +93,9 @@ impl World {
         let nu = self.units.len();
         for i in 0..nu {
             let os = [self.orders[0][i], self.orders[1][i / G1], self.orders[2][i / G2]];
+            let top = self.top_level(i);
             let u = &mut self.units[i];
-            u.attack_cmd = os.iter().any(|o| o.active && o.attack);
+            u.attack_cmd = os[..=top].iter().any(|o| o.active && o.attack);   // 후퇴·독립 중인 단위는 상위의 공격 명령으로 병사가 동원되지 않는다
             u.has_goal = os.iter().any(|o| o.active);
             if let Some(o) = os.iter().find(|o| o.active) { u.gx = o.gx; u.gy = o.gy; }
         }
@@ -151,8 +170,15 @@ impl World {
 
         // 2) 단위별 교전 의도: 공격 명령 아래의 단위가 타겟을 가졌으면 (정규화 방향, 정지는 (0,0)). 앞줄(하위 단위) 간격 기준
         let att2: Vec<bool> = self.orders[2].iter().map(|o| o.active && o.attack).collect();
-        let att1: Vec<bool> = (0..n1).map(|k| att2[(k * G1 / G2).min(n2 - 1)] || (self.orders[1][k].active && self.orders[1][k].attack)).collect();
-        let att0: Vec<bool> = (0..nu).map(|i| att1[i / G1] || (self.orders[0][i].active && self.orders[0][i].attack)).collect();
+        let tops: Vec<usize> = (0..nu).map(|i| self.top_level(i)).collect();   // 후퇴·독립 단위는 상위 명령 의도를 따르지 않음
+        let att1: Vec<bool> = (0..n1).map(|k| {
+            let o1 = self.orders[1][k];
+            (o1.active && o1.attack) || (!self.retired_g1.get(k).copied().unwrap_or(false) && !(o1.active && o1.solo) && att2[(k * G1 / G2).min(n2 - 1)])
+        }).collect();
+        let att0: Vec<bool> = (0..nu).map(|i| {
+            let (o0, o1) = (self.orders[0][i], self.orders[1][i / G1]);
+            (o0.active && o0.attack) || (tops[i] >= 1 && o1.active && o1.attack) || (tops[i] >= 2 && att2[i / G2])
+        }).collect();
         let ratio = [SPEED_UNIT / MARCH_SPEED, SPEED_G1 / MARCH_SPEED, SPEED_G2 / MARCH_SPEED];   // 교전 접근은 단위별 걸음 속도 (자유 이동·자동 접근과 같은 속도)
         let mut eng: [Vec<Option<(f32, f32)>>; 3] = [vec![None; nu], vec![None; n1], vec![None; n2]];
         if self.collider.h[0].len() == nu {
@@ -202,7 +228,7 @@ impl World {
         for i in 0..nu {
             if self.unit_alive[i] == 0 { continue; }
             let (mut sx, mut sy, mut sw) = (0.0f32, 0.0f32, 0.0f32);
-            for lvl in 0..3 {
+            for lvl in 0..=tops[i] {
                 let n = i / SIZES[lvl];
                 if let Some((dx, dy)) = eng[lvl][n] { sx += w[lvl] * dx; sy += w[lvl] * dy; sw += w[lvl]; continue; }
                 let o = self.orders[lvl][n];

@@ -81,6 +81,10 @@ export class Core {
    * 지금까지 계산한 흐름장 수
    */
   flows_computed(): number;
+  /**
+   * 교전 수칙 세트를 군단 전체에 건다: 0 없음 1 부대 교대 2 후퇴(부대 25%·그룹 40%) 3 그룹 지원 4 접촉 시 방진 5 전부
+   */
+  set_roe_preset(corps: number, id: number): void;
   set_time_scale(v: number): void;
   /**
    * 부대(100명) 전체 업그레이드
@@ -216,6 +220,10 @@ export class Core {
   pick_unit(wx: number, wy: number, zoom: number): number;
   static plan_name(id: number): string;
   /**
+   * 수칙 발동 횟수 [부대 후퇴, 그룹 후퇴, 교대, 지원]
+   */
+  roe_stats(): Uint32Array;
+  /**
    * 사망 처리 on/off (체력 0 이면 전투에서 빠지고 사라짐). 기본 켜짐
    */
   set_death(v: boolean): void;
@@ -296,6 +304,7 @@ export interface InitOutput {
   readonly core_range_of: (a: number, b: number, c: number) => number;
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
+  readonly core_roe_stats: (a: number) => [number, number];
   readonly core_set_apply_formation_all: (a: number, b: number) => void;
   readonly core_set_attack: (a: number, b: number) => void;
   readonly core_set_attack_interval: (a: number, b: number) => void;
@@ -317,6 +326,7 @@ export interface InitOutput {
   readonly core_set_range: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_retreat_ratio: (a: number, b: number, c: number) => void;
   readonly core_set_roam: (a: number, b: number) => void;
+  readonly core_set_roe_preset: (a: number, b: number, c: number) => void;
   readonly core_set_soldier_approach: (a: number, b: number) => void;
   readonly core_set_soldier_collision: (a: number, b: number) => void;
   readonly core_set_soldier_run: (a: number, b: number) => void;

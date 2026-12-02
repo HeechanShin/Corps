@@ -125,6 +125,10 @@ impl Core {
     /// 수칙: 천부장 그룹 생존 비율이 이 값 아래면 후퇴 (0 = 없음)
     pub fn set_retreat_ratio(&mut self, corps: usize, r: f32) { self.w.set_retreat_ratio(corps, r); }
     pub fn corps_alive(&self, corps: usize) -> u32 { self.w.corps_alive(corps) }
+    /// 교전 수칙 세트를 군단 전체에 건다: 0 없음 1 부대 교대 2 후퇴(부대 25%·그룹 40%) 3 그룹 지원 4 접촉 시 방진 5 전부
+    pub fn set_roe_preset(&mut self, corps: usize, id: u8) { self.w.set_roe_preset(corps, id); }
+    /// 수칙 발동 횟수 [부대 후퇴, 그룹 후퇴, 교대, 지원]
+    pub fn roe_stats(&self) -> Vec<u32> { self.w.roe_stats.to_vec() }
     pub fn set_local_avoid(&mut self, v: bool) { self.w.local_avoid = v; }
     pub fn local_avoid(&self) -> bool { self.w.local_avoid }
     pub fn set_use_flow(&mut self, v: bool) { self.w.use_flow = v; }

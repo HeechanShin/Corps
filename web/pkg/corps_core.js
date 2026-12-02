@@ -351,6 +351,14 @@ export class Core {
         return ret;
     }
     /**
+     * 교전 수칙 세트를 군단 전체에 건다: 0 없음 1 부대 교대 2 후퇴(부대 25%·그룹 40%) 3 그룹 지원 4 접촉 시 방진 5 전부
+     * @param {number} corps
+     * @param {number} id
+     */
+    set_roe_preset(corps, id) {
+        wasm.core_set_roe_preset(this.__wbg_ptr, corps, id);
+    }
+    /**
      * @param {number} v
      */
     set_time_scale(v) {
@@ -885,6 +893,16 @@ export class Core {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * 수칙 발동 횟수 [부대 후퇴, 그룹 후퇴, 교대, 지원]
+     * @returns {Uint32Array}
+     */
+    roe_stats() {
+        const ret = wasm.core_roe_stats(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * 사망 처리 on/off (체력 0 이면 전투에서 빠지고 사라짐). 기본 켜짐

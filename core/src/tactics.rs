@@ -230,18 +230,8 @@ impl World {
                 }
             }
         }
-        // 수칙: 전력이 기준 아래로 떨어진 천부장 그룹은 후퇴
-        if st.retreat_ratio > 0.0 {
-            for &k in &gs {
-                let kk = k % (G2 / G1);
-                if st.stage[kk] != 3 && self.node_frac(k) < st.retreat_ratio {
-                    st.stage[kk] = 3;
-                    self.order_move_node(1, k, oc.0 - st.axis.0 * 900.0, oc.1 - st.axis.1 * 900.0);
-                    self.set_form_node(k, FORM_COLUMN, st.axis.1.atan2(st.axis.0) + std::f32::consts::PI);   // 후퇴는 종대로 빠르게 빠짐
-                }
-            }
-        }
-        let live: Vec<usize> = gs.iter().copied().filter(|&k| st.stage[k % (G2 / G1)] != 3).collect();
+        // (후퇴 수칙은 roe.rs 가 천부장 그룹마다 따로 판단한다: 군단의 retreat_ratio 가 기본값)
+        let live: Vec<usize> = gs.iter().copied().filter(|&k| !self.retired_g1.get(k).copied().unwrap_or(false)).collect();
         let role = |st: &TacState, k: usize| st.role[k % (G2 / G1)];
         let sidepos = |s: f32, along: f32, lat: f32| (ec.0 + px * s * lat + ux * along, ec.1 + py * s * lat + uy * along);
         match st.plan {
