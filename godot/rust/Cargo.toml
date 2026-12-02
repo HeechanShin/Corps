@@ -1,0 +1,17 @@
+[package]
+name = "corps-godot"
+version = "0.1.0"
+edition = "2021"
+description = "Corps: Godot 4 (gdext) shell around corps-core"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+corps-core = { path = "../../core" }
+godot = { version = "0.5.6", features = ["api-4-4"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

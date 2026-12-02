@@ -1,1 +1,5 @@
 target/
+godot/.godot/
+godot/bin/*
+!godot/bin/.gitkeep
+godot/rust/target/

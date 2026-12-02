@@ -1,0 +1,14 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.4
+reloadable = true
+
+[libraries]
+linux.debug.x86_64 = "res://bin/libcorps_godot.so"
+linux.release.x86_64 = "res://bin/libcorps_godot.so"
+windows.debug.x86_64 = "res://bin/corps_godot.dll"
+windows.release.x86_64 = "res://bin/corps_godot.dll"
+macos.debug = "res://bin/libcorps_godot.dylib"
+macos.release = "res://bin/libcorps_godot.dylib"
+android.debug.arm64 = "res://bin/libcorps_godot_android_arm64.so"
+android.release.arm64 = "res://bin/libcorps_godot_android_arm64.so"
