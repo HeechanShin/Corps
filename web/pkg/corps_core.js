@@ -221,6 +221,13 @@ export class Core {
         wasm.core_set_cohesion(this.__wbg_ptr, v);
     }
     /**
+     * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+     * @param {boolean} v
+     */
+    set_use_flow(v) {
+        wasm.core_set_use_flow(this.__wbg_ptr, v);
+    }
+    /**
      * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
      * @param {number} level
      * @returns {Float32Array}
@@ -311,6 +318,14 @@ export class Core {
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v1;
+    }
+    /**
+     * 지금까지 계산한 흐름장 수
+     * @returns {number}
+     */
+    flows_computed() {
+        const ret = wasm.core_flows_computed(this.__wbg_ptr);
+        return ret;
     }
     /**
      * @param {number} v
@@ -784,6 +799,13 @@ export class Core {
     sim_time() {
         const ret = wasm.core_sim_time(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * @returns {boolean}
+     */
+    use_flow() {
+        const ret = wasm.core_use_flow(this.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * @param {number} wx

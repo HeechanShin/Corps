@@ -422,3 +422,45 @@ mod world_tests {
         assert!(slow < open * 0.5 && slow > open * 0.3, "늪은 0.4배: 평지 {open} / 늪 {slow}");
     }
 }
+
+#[cfg(test)]
+mod path_world_tests {
+    use super::*;
+
+    fn world() -> World { let mut w = World::new(1); w.spawn(20); w.roam = false; w.soldier_collision = false; w }
+
+    /// 틈이 직선에서 벗어난 벽: 흐름장 없이는 벽에 막히고, 흐름장이 있으면 틈을 돌아 목적지에 도착한다
+    #[test]
+    fn flow_field_lets_a_unit_go_around_a_wall_it_would_otherwise_hit() {
+        let run = |flow: bool| {
+            let mut w = world();
+            w.use_flow = flow;
+            let (x, y) = (w.units[0].dx, w.units[0].dy);
+            w.terrain.paint_rect(x + 300.0, y - 3000.0, x + 380.0, y + 200.0, KIND_LARGE);
+            w.terrain.paint_rect(x + 300.0, y + 500.0, x + 380.0, y + 4000.0, KIND_LARGE);   // 틈: y+200 ~ y+500 (직선 아래쪽)
+            w.terrain.rebuild();
+            w.order_move(0, x + 800.0, y);
+            for _ in 0..(60 * 25) { w.update(1.0 / 60.0); }
+            (w.units[0].dx - x, w.units[0].dy - y, w.order_of(0, 0).is_some())
+        };
+        let (fx, fy, f_active) = run(true);
+        let (nx, _, _) = run(false);
+        assert!(nx < 300.0, "흐름장이 없으면 벽에 막힘: {nx}");
+        assert!((fx - 800.0).abs() < 3.0 && fy.abs() < 3.0 && !f_active, "흐름장: 틈을 돌아 목적지에 도착해야 함 ({fx}, {fy}) active={f_active}");
+    }
+
+    /// 천부장 그룹도 자기 크기에 맞는 넓은 틈으로 돌아간다
+    #[test]
+    fn a_group_flows_through_the_gap_wide_enough_for_it() {
+        let mut w = world();
+        let (x, y) = (w.units[0].dx, w.units[0].dy);
+        let c0 = w.group_center(0, 10).unwrap();
+        w.terrain.paint_rect(x + 600.0, y - 3000.0, x + 700.0, y + 300.0, KIND_LARGE);
+        w.terrain.paint_rect(x + 600.0, y + 800.0, x + 700.0, y + 4000.0, KIND_LARGE);       // 틈 y+300~y+800 (500px)
+        w.terrain.rebuild();
+        w.order_move_node(1, 0, c0.0 + 1400.0, c0.1);
+        for _ in 0..(60 * 40) { w.update(1.0 / 60.0); }
+        let c = w.group_center(0, 10).unwrap();
+        assert!((c.0 - (c0.0 + 1400.0)).abs() < 5.0 && (c.1 - c0.1).abs() < 5.0, "천부장 그룹이 틈을 돌아 도착: ({}, {}) 목표 ({}, {})", c.0, c.1, c0.0 + 1400.0, c0.1);
+    }
+}

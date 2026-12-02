@@ -135,6 +135,9 @@ pub struct World {
     pub g1_detached: Vec<bool>,
     /// 위계별 지형 (장애물·속도 지형)
     pub terrain: crate::terrain::Terrain,
+    /// 흐름장 길찾기 (지형이 있을 때 이동 명령이 장애물을 돌아가게). 끄면 직선
+    pub pathing: crate::path::Pather,
+    pub use_flow: bool,
     pub forms: Vec<Formation>,
     rng: Rng,
     pub roam: bool,
@@ -249,6 +252,8 @@ impl World {
             intent_w: [0.4, 0.6, 1.0],
             g1_detached: Vec::new(),
             terrain: crate::terrain::Terrain::new(1024, 1024),
+            pathing: crate::path::Pather::default(),
+            use_flow: true,
             forms: formations(),
             rng: Rng::new(seed),
             roam: true,

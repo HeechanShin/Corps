@@ -120,6 +120,7 @@ impl World {
             let (a, b) = self.node_range(2, m);
             busy[2][m] = (tgt(&self.targets.g2, m) >= 0) || busy[1][a / G1..(b + G1 - 1) / G1].iter().any(|v| *v);
         }
+        let mut dirv: [Vec<Option<(f32, f32, bool)>>; 3] = [vec![None; nu], vec![None; n1], vec![None; n2]];   // 흐름장 방향 (단위 방향, 직선 여부)
         let mut cen: [Vec<(f32, f32)>; 3] = [vec![(0.0, 0.0); nu], vec![(0.0, 0.0); n1], vec![(0.0, 0.0); n2]];
         let max_step = MARCH_SPEED * dt;
         for lvl in 0..3 {
@@ -133,8 +134,12 @@ impl World {
                 let d = (o.gx - c.0).hypot(o.gy - c.1);
                 if busy[lvl][n] { o.stuck = 0.0; o.prev = f32::MAX; continue; }   // 교전 중에는 도착·포기 판정 보류
                 if d < 0.5 { *o = Order::default(); continue; }
-                if d > o.prev - 0.2 * max_step { o.stuck += dt } else { o.stuck = 0.0 }
-                o.prev = d;
+                // 지형이 있으면 흐름장 방향과 (길을 따라 잰) 남은 거리. 돌아가는 길에서는 직선거리가 늘어도 진전으로 봐야 한다
+                let flow = if self.use_flow { self.pathing.direction(&self.terrain, lvl + 1, c.0, c.1, o.gx, o.gy) } else { None };
+                let rem = flow.map_or(d, |f| f.2);
+                dirv[lvl][n] = flow.map(|f| (f.0, f.1, f.3));
+                if rem > o.prev - 0.2 * max_step { o.stuck += dt } else { o.stuck = 0.0 }
+                o.prev = rem;
                 if o.stuck > STUCK_GIVE_UP { *o = Order::default(); }
             }
         }
@@ -183,6 +188,7 @@ impl World {
                 if let Some((dx, dy)) = eng[lvl][n] { sx += w[lvl] * dx; sy += w[lvl] * dy; sw += w[lvl]; continue; }
                 let o = self.orders[lvl][n];
                 if !o.active { continue; }
+                if let Some((ux, uy, false)) = dirv[lvl][n] { sx += w[lvl] * ux; sy += w[lvl] * uy; sw += w[lvl]; continue; }   // 장애물을 돌아가는 길: 흐름장 방향
                 let c = cen[lvl][n];
                 let (dx, dy) = (o.gx - c.0, o.gy - c.1);
                 let d = dx.hypot(dy);

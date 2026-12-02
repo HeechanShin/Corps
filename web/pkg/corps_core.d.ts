@@ -42,6 +42,10 @@ export class Core {
   group_circle(level: number, idx: number): Float32Array;
   set_cohesion(v: boolean): void;
   /**
+   * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+   */
+  set_use_flow(v: boolean): void;
+  /**
    * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
    */
   target_lines(level: number): Float32Array;
@@ -68,6 +72,10 @@ export class Core {
   target_counts(): Uint32Array;
   terrain_clear(): void;
   terrain_image(level: number): Uint8Array;
+  /**
+   * 지금까지 계산한 흐름장 수
+   */
+  flows_computed(): number;
   set_time_scale(v: number): void;
   /**
    * 부대(100명) 전체 업그레이드
@@ -189,6 +197,7 @@ export class Core {
   range_of(level: number, idx: number): number;
   set_roam(v: boolean): void;
   sim_time(): number;
+  use_flow(): boolean;
   pick_unit(wx: number, wy: number, zoom: number): number;
   /**
    * 사망 처리 on/off (체력 0 이면 전투에서 빠지고 사라짐). 기본 켜짐
@@ -246,6 +255,7 @@ export interface InitOutput {
   readonly core_death: (a: number) => number;
   readonly core_deaths_total: (a: number) => number;
   readonly core_debug_groups: (a: number, b: number) => [number, number];
+  readonly core_flows_computed: (a: number) => number;
   readonly core_follow_step: (a: number, b: number) => void;
   readonly core_formation_count: (a: number) => number;
   readonly core_formation_radius: (a: number, b: number) => number;
@@ -293,6 +303,7 @@ export interface InitOutput {
   readonly core_set_targeting: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
   readonly core_set_unit_stats: (a: number, b: number, c: number, d: number, e: number) => void;
+  readonly core_set_use_flow: (a: number, b: number) => void;
   readonly core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_sim_time: (a: number) => number;
   readonly core_soldier_approach: (a: number) => number;
@@ -325,6 +336,7 @@ export interface InitOutput {
   readonly core_unit_info: (a: number, b: number) => [number, number];
   readonly core_unit_size: (a: number) => number;
   readonly core_update: (a: number, b: number) => void;
+  readonly core_use_flow: (a: number) => number;
   readonly raster_new: () => number;
   readonly raster_out_ptr: (a: number) => number;
   readonly raster_render: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;

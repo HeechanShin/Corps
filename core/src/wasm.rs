@@ -113,6 +113,11 @@ impl Core {
     /// 명령 중인 단위: [level, 중심x, 중심y, 목적지x, 목적지y, 공격(1/0)] 반복
     pub fn order_lines(&self) -> Vec<f32> { self.w.order_lines() }
     // ----- 지형 (위계별 LOD): 종류 0 평지 1 진흙(×0.7) 2 늪(×0.4) 3 작은 장애물 4 중간 장애물 5 큰 장애물 -----
+    /// 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+    pub fn set_use_flow(&mut self, v: bool) { self.w.use_flow = v; }
+    pub fn use_flow(&self) -> bool { self.w.use_flow }
+    /// 지금까지 계산한 흐름장 수
+    pub fn flows_computed(&self) -> f64 { self.w.pathing.computed as f64 }
     pub fn terrain_demo(&mut self, seed: u32) { self.w.terrain.demo(seed); }
     pub fn terrain_clear(&mut self) { self.w.terrain.clear(); }
     pub fn terrain_paint_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, kind: u8) { self.w.terrain.paint_rect(x0, y0, x1, y1, kind); }
