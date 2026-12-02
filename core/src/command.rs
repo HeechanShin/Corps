@@ -180,7 +180,17 @@ impl World {
                     // 장애물에 가로막혀 직선으로 갈 수 없으면 흐름장 방향으로 돌아서 접근 (그 위계가 지날 수 있는 길로)
                     let flow = if g > 0.0 && self.use_flow { self.pathing.direction(&self.terrain, lvl + 1, he.0, he.1, ht.0, ht.1) } else { None };
                     if let Some((ux, uy, _, false)) = flow { eng[lvl][e] = Some((ux * ratio[lvl], uy * ratio[lvl])); continue; }
-                    let m = if g <= 0.0 || d < 1e-3 { 0.0 } else { (g / max_step).min(ratio[lvl]) / d };   // 앞줄이 맞닿는 지점에서 정확히 멈춤
+                    // 부대(백) 단위는 병사들이 실제로 맞붙었을 때(타겟과 10px 안으로 붙은 병사가 8명 이상) 멈춘다. 외곽 원이 닿았다고 멈추면
+                    // 횡대처럼 넓은 대형은 원만 닿고 병사끼리는 100px 넘게 떨어진 채 서로 못 치는 교착이 생긴다.
+                    let soldiers_in_contact = if lvl == 0 {
+                        let f = self.units[e].first;
+                        (f..f + crate::formation::UNIT_SIZE).filter(|&s| self.alive(s) && self.targets.soldier.get(s).map_or(false, |&t| t >= 0 && {
+                            let t = t as usize; (self.sx[s] - self.sx[t]).hypot(self.sy[s] - self.sy[t]) < 10.0 })).count()
+                    } else { 0 };
+                    let m = if d < 1e-3 { 0.0 }
+                        else if lvl == 0 && soldiers_in_contact >= 8 { 0.0 }
+                        else if g <= 0.0 { if lvl == 0 { 0.5 * ratio[lvl] / d } else { 0.0 } }     // 원이 닿았어도 병사가 안 닿았으면 천천히 더 붙는다
+                        else { (g / max_step).min(ratio[lvl]) / d };                               // 앞줄이 맞닿는 지점에서 정확히 멈춤
                     eng[lvl][e] = Some((dx * m, dy * m));
                 }
             }
@@ -225,7 +235,7 @@ impl World {
 /// 회피 파라미터: 부대 회피 반지름(px), 예측 시간(초), 양보를 시작하는 앞 간격
 const AV_R: f32 = 22.0;
 const AV_T: f32 = 1.2;
-const AV_CELL: f32 = 160.0;
+const AV_CELL: f32 = 200.0;   // 탐색 범위(look≈164)보다 커야 어느 방향이든 look 안의 이웃을 빠짐없이 본다 (작으면 칸 안 위치에 따라 앞·뒤 탐색 거리가 달라져 좌우 편향)
 
 impl World {
     /// 국소 회피 (아군 부대끼리). vel = 부대별 이번 프레임 이동량(px/프레임). 방향을 비껴 틀고, 앞 부대가 느리면 속도를 맞춘다.
@@ -250,6 +260,7 @@ impl World {
             let (ox, oy) = orig[i];
             let speed = (ox * ox + oy * oy).sqrt() * inv;
             if speed < 1e-3 || self.unit_alive[i] == 0 { continue; }
+            if self.targets.unit.get(i).map_or(false, |t| *t >= 0) { continue; }   // 교전 중인 부대는 회피하지 않는다 (회피는 행군 중 교통 정리용)
             let (dx, dy) = (ox * inv / speed, oy * inv / speed);
             let (vx, vy) = (dx * speed, dy * speed);
             let (ui, fi) = (&self.units[i], self.units[i].faction);
@@ -284,7 +295,7 @@ impl World {
                     // (서 있는 부대는 줄 서서 기다릴 대상이 아니라 비켜 갈 장애물: 거의 닿았을 때만 멈춘다)
                     let jspeed = (jvx * jvx + jvy * jvy).sqrt();
                     if ahead > 0.6 && gap < 70.0 && jspeed > 0.25 * speed {
-                        let prio = goal_d[j] < goal_d[i] || (goal_d[j] == goal_d[i] && j < i);
+                        let prio = goal_d[j] < goal_d[i];
                         if prio {
                             let lead = (jvx * dx + jvy * dy).max(0.0);
                             let allowed = lead + gap.max(0.0) * 1.5;

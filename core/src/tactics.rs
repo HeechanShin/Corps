@@ -76,16 +76,21 @@ impl World {
 
     /// 두 군단(0·1)이 마주 보도록 배치한다: 서로 `separation` 만큼 떨어져 가로로 서고 대형이 서로를 향한다. 병사는 부대마다 100명.
     /// 군단 0 은 진영 0 (왼쪽, 동쪽을 봄), 군단 1 은 진영 1 (오른쪽, 서쪽을 봄).
-    pub fn setup_duel(&mut self, separation: f32) {
+    pub fn setup_duel(&mut self, separation: f32) { self.setup_duel_ex(separation, false); }
+
+    /// swap = true 이면 좌우를 맞바꾼다: 번호가 앞선 군단 0 이 오른쪽(서쪽을 봄), 군단 1 이 왼쪽. 편향이 번호 순서 때문인지 위치(방향) 때문인지 가릴 때 쓴다
+    pub fn setup_duel_ex(&mut self, separation: f32, swap: bool) {
         self.reset();
         self.spawn(2 * G2);
         self.roam = false;
         for i in 0..self.units.len() { self.set_faction(i, if i < G2 { 0 } else { 1 }); }
         let (c0, c1) = (self.group_center(0, G2).unwrap(), self.group_center(G2, 2 * G2).unwrap());
-        self.shift_units(0, G2, -separation / 2.0 - c0.0, -c0.1, true);
-        self.shift_units(G2, 2 * G2, separation / 2.0 - c1.0, -c1.1, true);
+        let s = if swap { -1.0 } else { 1.0 };
+        self.shift_units(0, G2, s * (-separation / 2.0) - c0.0, -c0.1, true);
+        self.shift_units(G2, 2 * G2, s * (separation / 2.0) - c1.0, -c1.1, true);
         for i in 0..self.units.len() {
-            let (form, ang) = (self.units[i].form, if i < G2 { 0.0 } else { std::f32::consts::PI });
+            let left = (i < G2) != swap;
+            let (form, ang) = (self.units[i].form, if left { 0.0 } else { std::f32::consts::PI });
             self.apply_formation(i, form, ang);
         }
         self.tac.clear();
@@ -120,7 +125,8 @@ impl World {
 
     /// 군단 m 의 전열 배치: 천부장 그룹 하나가 세로줄(부대 10개가 앞뒤로) 하나가 되고, 열 개가 가로로 나란히 서서 적을 향한 횡대 전열이 된다.
     /// 부대마다 이동 명령(목적지=자기 자리)을 내고 진형을 횡대로 바꾼다. 군단 중심은 그대로.
-    fn deploy_line(&mut self, m: usize, oc: (f32, f32), u: (f32, f32)) {
+    fn deploy_line(&mut self, m: usize, oc: (f32, f32), u_: (f32, f32)) {
+        let u = u_;
         let (a, b) = self.node_range(2, m);
         let (px, py) = (-u.1, u.0);
         let face = u.1.atan2(u.0);
@@ -128,17 +134,26 @@ impl World {
         let ng = ((b - a) + G1 - 1) / G1;
         // 천부장 그룹은 현재 가로 위치(p 축) 순서대로 열을 배정하고, 그룹 안 부대는 현재 앞쪽(u 축)부터 앞줄을 배정한다
         // (번호 순서로 배정하면 방향에 따라 부대들이 서로 가로질러 가야 해서 배치가 느리고 한쪽에 불리해진다)
-        let mut groups: Vec<(f32, usize)> = (0..ng).map(|k| {
+        // (가로 위치가 거의 같은 두 그룹은 앞쪽에 있는 그룹을 먼저: 번호 순서로 동률을 가르면 좌우 군단이 비대칭이 된다)
+        let mut groups: Vec<(f32, f32, usize)> = (0..ng).map(|k| {
             let (ka, kb) = (a + k * G1, (a + (k + 1) * G1).min(b));
             let live: Vec<usize> = (ka..kb).filter(|&u| self.unit_alive[u] > 0).collect();
-            let c = live.iter().map(|&u| self.units[u].dx * px + self.units[u].dy * py).sum::<f32>() / live.len().max(1) as f32;
-            (c, k)
+            let n = live.len().max(1) as f32;
+            let lat = live.iter().map(|&u| self.units[u].dx * px + self.units[u].dy * py).sum::<f32>() / n;
+            let front = live.iter().map(|&u| self.units[u].dx * u_.0 + self.units[u].dy * u_.1).sum::<f32>() / n;
+            (lat, front, k)
         }).collect();
-        groups.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+        groups.sort_by(|x, y| if (x.0 - y.0).abs() > 40.0 { x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal) } else { y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal) });
+        let groups: Vec<(f32, usize)> = groups.into_iter().map(|g| (g.0, g.2)).collect();
         for (rank, &(_, k)) in groups.iter().enumerate() {
             let (ka, kb) = (a + k * G1, (a + (k + 1) * G1).min(b));
             let mut us: Vec<usize> = (ka..kb).filter(|&u| self.unit_alive[u] > 0).collect();
-            us.sort_by(|&x, &y| (self.units[y].dx * u.0 + self.units[y].dy * u.1).partial_cmp(&(self.units[x].dx * u.0 + self.units[x].dy * u.1)).unwrap_or(std::cmp::Ordering::Equal));
+            // 앞쪽(u 축)부터, 거의 같은 앞뒤 위치면 가로(p 축) 순으로 (번호로 가르지 않는다: 번호 순서는 좌우 군단에 비대칭)
+            us.sort_by(|&x, &y| {
+                let (fx, fy) = (self.units[x].dx * u.0 + self.units[x].dy * u.1, self.units[y].dx * u.0 + self.units[y].dy * u.1);
+                if (fx - fy).abs() > 1.0 { return fy.partial_cmp(&fx).unwrap_or(std::cmp::Ordering::Equal); }
+                (self.units[x].dx * px + self.units[x].dy * py).partial_cmp(&(self.units[y].dx * px + self.units[y].dy * py)).unwrap_or(std::cmp::Ordering::Equal)
+            });
             let lat = (rank as f32 - (ng as f32 - 1.0) / 2.0) * sl;
             for (j, &ui) in us.iter().enumerate() {
                 let dep = ((G1 as f32 - 1.0) / 2.0 - j as f32) * sd;   // j=0 이 맨 앞
