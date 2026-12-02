@@ -97,6 +97,16 @@ export class Core {
         wasm.core_set_faction(this.__wbg_ptr, ui, f);
     }
     /**
+     * 부대 a..b 를 즉시 (dx, dy) 만큼 옮긴다 (병사 위치 포함). 시나리오 배치용
+     * @param {number} a
+     * @param {number} b
+     * @param {number} dx
+     * @param {number} dy
+     */
+    shift_units(a, b, dx, dy) {
+        wasm.core_shift_units(this.__wbg_ptr, a, b, dx, dy);
+    }
+    /**
      * 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
      * @param {number} li
      * @returns {Float32Array}
@@ -123,6 +133,13 @@ export class Core {
         var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
+    }
+    /**
+     * @returns {boolean}
+     */
+    auto_approach() {
+        const ret = wasm.core_auto_approach(this.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * @param {boolean} v
@@ -184,6 +201,13 @@ export class Core {
     formation_radius(k) {
         const ret = wasm.core_formation_radius(this.__wbg_ptr, k);
         return ret;
+    }
+    /**
+     * 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
+     * @param {boolean} v
+     */
+    set_auto_approach(v) {
+        wasm.core_set_auto_approach(this.__wbg_ptr, v);
     }
     /**
      * @param {number} level
@@ -303,6 +327,17 @@ export class Core {
     contacts() {
         const ret = wasm.core_contacts(this.__wbg_ptr);
         return BigInt.asUintN(64, ret);
+    }
+    /**
+     * 외곽 원 사이 간격 (level 0=부대 1=천부장 2=만부장). 직전 프레임의 원 기준
+     * @param {number} level
+     * @param {number} a
+     * @param {number} b
+     * @returns {number}
+     */
+    hull_gap(level, a, b) {
+        const ret = wasm.core_hull_gap(this.__wbg_ptr, level, a, b);
+        return ret;
     }
     /**
      * @param {number} level

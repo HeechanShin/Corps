@@ -121,8 +121,8 @@ function render() {
   }
   if (showTargets) {     // 타겟 선: 자기 원 중심 → 타겟 원 중심 (청록=백부장, 녹색=천부장, 적색=만부장)
     ctx.lineWidth = 1;
-    for (let lv = 1; lv <= 3; lv++) {
-      ctx.strokeStyle = LEVEL_COLORS[lv - 1]; ctx.beginPath();
+    for (let lv = lod() === 0 ? 0 : 1; lv <= 3; lv++) {
+      ctx.strokeStyle = lv === 0 ? 'rgba(255,230,120,.55)' : LEVEL_COLORS[lv - 1]; ctx.beginPath();
       const t = core.target_lines(lv);
       for (let k = 0; k < t.length; k += 4) { const [x0, y0] = toScreen(t[k], t[k + 1]), [x1, y1] = toScreen(t[k + 2], t[k + 3]); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); }
       ctx.stroke();
@@ -198,6 +198,7 @@ addEventListener('keydown', e => {
   if (e.key === 'n' || e.key === 'N') core.set_noise(core.noise() > 0 ? 0 : 1);
   if (e.key === 'g' || e.key === 'G') showDebug = !showDebug;
   if (e.key === 't' || e.key === 'T') showTargets = !showTargets;
+  if (e.key === 'a' || e.key === 'A') core.set_auto_approach(!core.auto_approach());
   if (e.key === 'Escape') { selected = -1; hideMenu(); }
 });
 
@@ -212,7 +213,7 @@ function frame(t) {
   if ((hudT += dt) > 0.25) {
     hudT = 0; const tc = core.target_counts();
     hud.innerHTML = `병력 <b>${core.soldier_count().toLocaleString()}</b>명 · ${core.unit_count().toLocaleString()}부대<br>FPS ${fps.toFixed(0)} · 배율 ${zoom.toFixed(2)}x · ${LOD_NAMES[lod()]}<br>` +
-      `계산 ${simMs.toFixed(1)}ms · 그리기 ${drawMs.toFixed(1)}ms · 해상도 ${cv.width}×${cv.height} (×${dpr})<br>적군 병사 접촉 ${core.contacts().toLocaleString()}쌍<br>타겟 보유: 병사 ${tc[0].toLocaleString()} · 백 ${tc[1]} · 천 ${tc[2]} · 만 ${tc[3]} (T: 선 표시)<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
+      `계산 ${simMs.toFixed(1)}ms · 그리기 ${drawMs.toFixed(1)}ms · 해상도 ${cv.width}×${cv.height} (×${dpr})<br>적군 병사 접촉 ${core.contacts().toLocaleString()}쌍<br>타겟 보유: 병사 ${tc[0].toLocaleString()} · 백 ${tc[1]} · 천 ${tc[2]} · 만 ${tc[3]} (T: 선 표시) · 자동 접근 ${core.auto_approach() ? 'ON' : 'OFF'} (A)<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
       (selected >= 0 ? `<br>선택: ${selected + 1}번 부대 (${FORM_NAMES[core.unit_info(selected)[4]]})` : '');
   }
   requestAnimationFrame(frame);

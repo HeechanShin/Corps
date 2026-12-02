@@ -6,6 +6,10 @@ export class Core {
   unit_count(): number;
   set_faction(ui: number, f: number): void;
   /**
+   * 부대 a..b 를 즉시 (dx, dy) 만큼 옮긴다 (병사 위치 포함). 시나리오 배치용
+   */
+  shift_units(a: number, b: number, dx: number, dy: number): void;
+  /**
    * 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
    */
   debug_groups(li: number): Float32Array;
@@ -14,6 +18,7 @@ export class Core {
    * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
    */
   target_lines(level: number): Float32Array;
+  auto_approach(): boolean;
   set_targeting(v: boolean): void;
   soldier_count(): number;
   /**
@@ -25,6 +30,10 @@ export class Core {
   formation_count(): number;
   formation_slots(k: number): Float32Array;
   formation_radius(k: number): number;
+  /**
+   * 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
+   */
+  set_auto_approach(v: boolean): void;
   set_default_range(level: number, r: number): void;
   soldier_collision(): boolean;
   /**
@@ -53,6 +62,10 @@ export class Core {
   palette(): Uint8Array;
   cohesion(): boolean;
   contacts(): bigint;
+  /**
+   * 외곽 원 사이 간격 (level 0=부대 1=천부장 2=만부장). 직전 프레임의 원 기준
+   */
+  hull_gap(level: number, a: number, b: number): number;
   range_of(level: number, idx: number): number;
   set_roam(v: boolean): void;
   pick_unit(wx: number, wy: number, zoom: number): number;
@@ -89,6 +102,7 @@ export interface InitOutput {
   readonly __wbg_core_free: (a: number, b: number) => void;
   readonly __wbg_raster_free: (a: number, b: number) => void;
   readonly core_apply_formation: (a: number, b: number, c: number) => void;
+  readonly core_auto_approach: (a: number) => number;
   readonly core_blobs: (a: number, b: number, c: number) => [number, number];
   readonly core_bounds: (a: number) => [number, number];
   readonly core_cohesion: (a: number) => number;
@@ -97,6 +111,7 @@ export interface InitOutput {
   readonly core_formation_count: (a: number) => number;
   readonly core_formation_radius: (a: number, b: number) => number;
   readonly core_formation_slots: (a: number, b: number) => [number, number];
+  readonly core_hull_gap: (a: number, b: number, c: number, d: number) => number;
   readonly core_new: (a: number) => number;
   readonly core_noise: (a: number) => number;
   readonly core_order_move: (a: number, b: number, c: number, d: number) => void;
@@ -105,6 +120,7 @@ export interface InitOutput {
   readonly core_range_of: (a: number, b: number, c: number) => number;
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
+  readonly core_set_auto_approach: (a: number, b: number) => void;
   readonly core_set_cohesion: (a: number, b: number) => void;
   readonly core_set_default_range: (a: number, b: number, c: number) => void;
   readonly core_set_faction: (a: number, b: number, c: number) => void;
@@ -114,6 +130,7 @@ export interface InitOutput {
   readonly core_set_soldier_collision: (a: number, b: number) => void;
   readonly core_set_targeting: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
+  readonly core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_soldier_collision: (a: number) => number;
   readonly core_soldier_count: (a: number) => number;
   readonly core_spawn: (a: number, b: number) => void;

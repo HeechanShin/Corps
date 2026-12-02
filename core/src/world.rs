@@ -126,6 +126,8 @@ pub struct World {
     pub targeting: bool,
     /// 타겟을 몇 프레임마다 다시 정할지 (60Hz 로 매 프레임 정할 필요 없음. 기본 6 = 초당 10회)
     pub target_interval: u32,
+    /// 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (기본 꺼짐: 직접 명령과 섞이지 않게)
+    pub auto_approach: bool,
     frame: u64,
     pub targets: Targets,
     pub soldier_range: Vec<f32>,
@@ -178,6 +180,7 @@ impl World {
             collider: SoldierCollider::default(),
             targeting: true,
             target_interval: 6,
+            auto_approach: false,
             frame: 0,
             targets: Targets::default(),
             soldier_range: Vec::with_capacity(CAP_SOLDIERS),
@@ -538,7 +541,10 @@ impl World {
 
     pub fn update(&mut self, dt: f32) {
         let dt = dt * self.time_scale;
-        if self.roam { self.wander(dt); } else { self.march(dt); }
+        if self.roam { self.wander(dt); } else {
+            self.march(dt);
+            if self.auto_approach { self.approach(dt); }
+        }
         let k = (dt * 3.0).min(1.0);
         for u in &mut self.units {
             u.cx += (u.dx - u.cx) * k;

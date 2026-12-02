@@ -7,7 +7,7 @@
 //! 그룹은 소속이 전부 같은 진영일 때만 진영을 가진다 (섞인 그룹은 타겟도, 타겟이 되는 것도 아님).
 use crate::collide::{SoldierCollider, H, SOLDIER_R};
 use crate::formation::UNIT_SIZE;
-use crate::world::World;
+use crate::world::{World, G1, G2, SPEED_G1, SPEED_G2, SPEED_UNIT};
 
 /// 기본 자동공격 범위: 병사, 백부장, 천부장, 만부장
 pub const DEFAULT_RANGE: [f32; 4] = [10.0, 40.0, 150.0, 500.0];
@@ -149,8 +149,48 @@ impl World {
         self.targets = t;
     }
 
-    /// 디버그 표시용: 위계 level(1=백부장 2=천부장 3=만부장)에서 타겟이 있는 개체의 [x0,y0,x1,y1, ...] (외곽 원 중심 → 타겟 원 중심)
+    /// 자동 접근: 타겟이 있는 개체가 그 타겟 쪽으로 걸어간다 (공격은 아직 없음).
+    /// 멈추는 기준 = 두 개체의 **하위 단위(앞줄)** 가 서로 맞닿을 때: 만부장은 천부장 그룹끼리, 천부장은 부대끼리, 부대는 자기 원끼리.
+    /// (상위 원은 모서리까지 감싸 실제 전열보다 훨씬 먼저 닿으므로, 그 원으로 멈추면 하위 단계가 시작되지 못한다)
+    /// 위계별 속도는 자유 이동과 같다: 만부장 25 < 천부장 50 < 백부장 80 (px/초). 큰 단위부터 처리해, 그룹이 통째로 이동한 위에 하위 단위가 더 움직인다.
+    pub(crate) fn approach(&mut self, dt: f32) {
+        let nu = self.units.len();
+        if self.collider.h[0].len() != nu { return; }
+        for lvl in (0..3).rev() {
+            let (size, speed) = match lvl { 0 => (1, SPEED_UNIT), 1 => (G1, SPEED_G1), _ => (G2, SPEED_G2) };
+            for e in 0..self.collider.h[lvl].len() {
+                let t = match lvl { 0 => self.targets.unit.get(e), 1 => self.targets.g1.get(e), _ => self.targets.g2.get(e) };
+                let Some(&t) = t else { continue };
+                if t < 0 || t as usize >= self.collider.h[lvl].len() { continue; }
+                let t = t as usize;
+                let h = &self.collider.h;
+                // 앞줄 간격: 하위 단위 쌍 중 가장 가까운 간격 (부대는 자기 원 간격)
+                let g = if lvl == 0 { gap(h[0][e], h[0][t]) } else {
+                    let (ch, n) = (&h[lvl - 1], h[lvl - 1].len());
+                    let mut best = f32::INFINITY;
+                    for a in e * 10..((e + 1) * 10).min(n) { for b in t * 10..((t + 1) * 10).min(n) { best = best.min(gap(ch[a], ch[b])); } }
+                    best
+                };
+                let (he, ht) = (h[lvl][e], h[lvl][t]);
+                let (dx, dy) = (ht.0 - he.0, ht.1 - he.1);
+                let d = dx.hypot(dy);
+                if g <= 0.0 || d < 1e-3 { continue; }          // 앞줄이 이미 맞닿음
+                let step = (speed * dt).min(g);
+                self.shift_units(e * size, ((e + 1) * size).min(nu), dx / d * step, dy / d * step, false);
+            }
+        }
+    }
+
+    /// 디버그 표시용: 위계 level(1=백부장 2=천부장 3=만부장)에서 타겟이 있는 개체의 [x0,y0,x1,y1, ...] (외곽 원 중심 → 타겟 원 중심).
+    /// level 0 = 병사: 병사 위치 → 타겟 병사 위치 (최대 20,000개까지만)
     pub fn target_lines(&self, level: usize) -> Vec<f32> {
+        if level == 0 {
+            let mut out = Vec::new();
+            for (a, &t) in self.targets.soldier.iter().enumerate() {
+                if t >= 0 && out.len() < 80_000 { out.extend_from_slice(&[self.sx[a], self.sy[a], self.sx[t as usize], self.sy[t as usize]]); }
+            }
+            return out;
+        }
         let (v, h) = match level {
             1 => (&self.targets.unit, &self.collider.h[0]),
             2 => (&self.targets.g1, &self.collider.h[1]),
@@ -261,6 +301,35 @@ mod tests {
         w.update_targets();
         assert_eq!(w.target(3, 0), None);
         assert_eq!(w.target(3, 1), None, "섞인 군단은 타겟이 되지도 않음");
+    }
+
+    /// 자동 접근: 두 군단이 서로를 타겟으로 잡고 다가가서 외곽 원이 맞닿으면 멈춘다. 꺼 두면 움직이지 않는다
+    #[test]
+    fn armies_approach_each_other_until_hulls_touch_and_only_when_enabled() {
+        let build = |auto: bool| {
+            let mut w = World::new(1);
+            w.spawn(200); w.roam = false;
+            for i in 0..200 { w.set_faction(i, (i / 100) as u8); }
+            w.shift_units(100, 200, 1500.0, 0.0, true);
+            w.update_targets();
+            let g0 = gap(w.collider.h[2][0], w.collider.h[2][1]);
+            w.shift_units(100, 200, 300.0 - g0, 0.0, true);   // 만부장 원 간격 300 (기본 범위 500 안)
+            w.auto_approach = auto;
+            w
+        };
+        let gap2 = |w: &World| gap(w.collider.h[2][0], w.collider.h[2][1]);
+        let (mut off, mut on) = (build(false), build(true));
+        for w in [&mut off, &mut on] { w.update_targets(); }
+        let start = gap2(&on);
+        assert!(start > 250.0 && start < 350.0 && on.target(3, 0) == Some(1), "전제: 서로 타겟 {start}");
+        for _ in 0..(60 * 60) { off.update(1.0 / 60.0); on.update(1.0 / 60.0); }
+        off.update_targets(); on.update_targets();
+        assert!((gap2(&off) - start).abs() < 5.0, "접근을 끄면 군단이 움직이지 않음 ({} → {})", start, gap2(&off));
+        assert!(gap2(&on) < 0.0, "접근을 켜면 60초 안에 군단이 맞붙음 ({start} → {})", gap2(&on));
+        // 하위 단계(천부장 → 부대 → 병사)까지 이어져 병사 타겟과 병사 충돌이 생김
+        let cnt = |v: &Vec<i32>| v.iter().filter(|t| **t >= 0).count();
+        assert!(cnt(&on.targets.g1) > 0 && cnt(&on.targets.unit) > 0, "하위 위계 타겟 천 {} / 백 {}", cnt(&on.targets.g1), cnt(&on.targets.unit));
+        assert!(cnt(&on.targets.soldier) > 0 && on.collider.contacts > 0, "병사 타겟 {} / 병사 충돌 {}", cnt(&on.targets.soldier), on.collider.contacts);
     }
 
     /// 정답 비교: 전수 검사(O(n²)) 구현과 모든 위계의 타겟이 같아야 한다 (개체별 무작위 범위, 섞인 진영)

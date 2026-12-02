@@ -33,6 +33,16 @@ impl Core {
     pub fn set_faction(&mut self, ui: usize, f: u8) { self.w.set_faction(ui, f); }
     pub fn contacts(&self) -> u64 { self.w.collider.contacts }
     // ----- 자동공격 범위 / 타겟 (level: 0=병사, 1=백부장, 2=천부장, 3=만부장) -----
+    /// 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
+    pub fn set_auto_approach(&mut self, v: bool) { self.w.auto_approach = v; }
+    pub fn auto_approach(&self) -> bool { self.w.auto_approach }
+    /// 부대 a..b 를 즉시 (dx, dy) 만큼 옮긴다 (병사 위치 포함). 시나리오 배치용
+    pub fn shift_units(&mut self, a: usize, b: usize, dx: f32, dy: f32) { let b = b.min(self.w.units.len()); if a < b { self.w.shift_units(a, b, dx, dy, true); } }
+    /// 외곽 원 사이 간격 (level 0=부대 1=천부장 2=만부장). 직전 프레임의 원 기준
+    pub fn hull_gap(&self, level: usize, a: usize, b: usize) -> f32 {
+        let h = &self.w.collider.h[level.min(2)];
+        if a < h.len() && b < h.len() { crate::target::gap(h[a], h[b]) } else { f32::NAN }
+    }
     pub fn set_targeting(&mut self, v: bool) { self.w.targeting = v; }
     pub fn set_range(&mut self, level: usize, idx: usize, r: f32) { self.w.set_range(level, idx, r); }
     pub fn set_default_range(&mut self, level: usize, r: f32) { self.w.set_default_range(level, r); }
