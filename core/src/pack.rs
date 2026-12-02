@@ -53,12 +53,15 @@ impl World {
             wx[i] = dx + s[0] * rc - s[1] * rs;
             wy[i] = dy + s[0] * rs + s[1] * rc;
         }
-        let proj = |x: f32, y: f32| x * fx + y * fy;                      // 앞 방향으로 얼마나 나가 있나
+        // 앞쪽(적 방향)일수록, 같은 앞뒤 위치라면 중심선(적을 향한 축)에 가까울수록 먼저 채운다.
+        // (앞뒤 위치만 보면 횡대의 앞줄처럼 같은 깊이의 슬롯들이 번호 순서로 채워져, 생존자가 한쪽 끝에 몰리고 반대쪽이 빈다)
+        let (ox, oy) = (dx, dy);
+        let key = |x: f32, y: f32| { let (rx, ry) = (x - ox, y - oy); (rx * fx + ry * fy).mul_add(2.0, 0.0).round() * 10000.0 - (rx * fy - ry * fx).abs() };   // 앞뒤 위치는 0.5px 단위로 묶고, 같은 줄 안에서는 중앙 우선
         let mut slots: Vec<usize> = (0..UNIT_SIZE).collect();
-        slots.sort_by(|&a, &b| proj(wx[b], wy[b]).partial_cmp(&proj(wx[a], wy[a])).unwrap_or(Ordering::Equal));
-        slots.truncate(n);                                                // 앞쪽 n 개만 사용
+        slots.sort_by(|&a, &b| key(wx[b], wy[b]).partial_cmp(&key(wx[a], wy[a])).unwrap_or(Ordering::Equal));
+        slots.truncate(n);                                                // 앞쪽·중앙 n 개만 사용
         let mut alive: Vec<usize> = (first..first + UNIT_SIZE).filter(|&i| self.alive(i)).collect();
-        alive.sort_by(|&a, &b| proj(self.sx[b], self.sy[b]).partial_cmp(&proj(self.sx[a], self.sy[a])).unwrap_or(Ordering::Equal));
+        alive.sort_by(|&a, &b| key(self.sx[b], self.sy[b]).partial_cmp(&key(self.sx[a], self.sy[a])).unwrap_or(Ordering::Equal));
         for (k, &i) in alive.iter().enumerate() {                         // 가장 앞선 병사 → 가장 앞쪽 슬롯
             self.tx[i] = wx[slots[k]];
             self.ty[i] = wy[slots[k]];

@@ -1,7 +1,7 @@
 //! 교전 수칙 (Rules Of Engagement): 부대(백부장)와 천부장 그룹이 상위 작전과 별개로 스스로 따르는 규칙.
 //! 작전(tactics.rs)이 "어디로 어떻게 움직일까"라면, 수칙은 "상황이 이러면 이렇게 한다"이다. 기본은 모두 꺼짐.
 //!
-//! 부대(백부장): 후퇴(전력이 기준 아래면 전선을 이탈) · 교대(맨 앞 부대가 약해지면 뒤의 건강한 부대와 자리를 바꿈) · 접촉 시 진형 전환
+//! 부대(백부장): 후퇴(전력이 기준 아래면 전선을 이탈) · 교대(교전 중인 부대가 약해지면 뒤의 건강한 부대와 자리를 바꿈) · 접촉 시 진형 전환
 //! 천부장 그룹: 후퇴(그룹 전력이 기준 아래면 종대로 빠짐) · 지원(옆 그룹이 싸우는데 자신은 놀고 있으면 도우러 감)
 //!
 //! 후퇴한 단위는 상위 명령을 더는 따르지 않는다 (`retired_*`). 교대하는 두 부대는 잠깐 독립 명령(`order_solo`)으로 움직인다.
@@ -12,7 +12,7 @@ use crate::world::{World, G1, G2};
 pub struct Roe0 {
     /// 부대 생존 비율이 이 값 아래이고 교전 중이면 전선에서 후퇴 (0 = 없음)
     pub retreat_ratio: f32,
-    /// 맨 앞 부대의 생존 비율이 이 값 아래이고 교전 중이면, 뒤의 더 건강한 부대와 교대 (0 = 없음)
+    /// 교전 중인 부대의 생존 비율이 이 값 아래이면, 뒤의 더 건강한 부대와 자리를 바꾼다 (0 = 없음)
     pub rotate_ratio: f32,
     /// 교전이 시작되면 이 진형으로 전환하고, 교전이 끝나면 되돌린다 (-1 = 없음)
     pub contact_form: i8,
@@ -167,7 +167,7 @@ impl World {
             }
         }
 
-        // ---- 교대: 천부장 그룹마다, 맨 앞 부대가 약하면 뒤의 건강한 부대와 자리를 바꾼다 ----
+        // ---- 교대: 천부장 그룹마다, 교전 중인 부대가 약해지면 뒤의 건강한 부대와 자리를 바꾼다 ----
         for k in 0..n1 {
             if self.retired_g1[k] || self.roe1[k].rot_cd > 0.0 { continue; }
             let (a, b) = self.node_range(1, k);
@@ -176,12 +176,13 @@ impl World {
             let face = self.units[live[0]].face;
             let (fx, fy) = (face.cos(), face.sin());
             let proj = |s: &World, u: usize| s.units[u].dx * fx + s.units[u].dy * fy;
-            let front = *live.iter().max_by(|&&x, &&y| proj(self, x).partial_cmp(&proj(self, y)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
-            let rot = self.roe0[front].rotate_ratio;
-            if rot <= 0.0 || self.unit_frac(front) >= rot || self.enemy_of_unit(front).is_none() { continue; }
-            // 교대할 부대: 교전 중이 아니고 (앞 부대보다 0.3 이상 건강한) 부대 중 가장 가까운 것
+            // 교전 중이면서 기준 아래로 약해진 부대 중 가장 약한 부대 (맨 앞줄에 같은 깊이로 나란히 선 부대가 여럿일 수 있어 "맨 앞 하나"로 한정하지 않는다)
+            let weak = live.iter().copied().filter(|&u| { let r = self.roe0[u].rotate_ratio; r > 0.0 && self.unit_frac(u) < r && self.enemy_of_unit(u).is_some() })
+                .min_by(|&x, &y| self.unit_alive[x].cmp(&self.unit_alive[y]));
+            let Some(front) = weak else { continue };
+            // 교대할 부대: 교전 중이 아니고 (약한 부대보다 0.3 이상 건강한) 부대 중 가장 가까운 것
             let (fxp, fyp) = (self.units[front].dx, self.units[front].dy);
-            let cand = live.iter().copied().filter(|&u| u != front && self.unit_frac(u) >= self.unit_frac(front) + 0.3 && self.enemy_of_unit(u).is_none() && proj(self, u) < proj(self, front))
+            let cand = live.iter().copied().filter(|&u| u != front && self.unit_frac(u) >= self.unit_frac(front) + 0.3 && self.enemy_of_unit(u).is_none() && proj(self, u) < proj(self, front) - 10.0)
                 .min_by(|&x, &y| {
                     let (dx, dy) = ((self.units[x].dx - fxp).hypot(self.units[x].dy - fyp), (self.units[y].dx - fxp).hypot(self.units[y].dy - fyp));
                     dx.partial_cmp(&dy).unwrap_or(std::cmp::Ordering::Equal)
@@ -258,14 +259,14 @@ mod tests {
         w.spawn(20); w.roam = false;
         for i in 0..10 { w.set_faction(i, 0); }
         for i in 10..20 { w.set_faction(i, 1); }
+        w.shift_units(10, 20, 200.0, 0.0, true);                     // 적은 앞쪽 부대하고만 닿는 거리 (뒤의 부대는 교전하지 않음)
         w.ensure_roe();
         for u in 0..10 { w.roe0[u].rotate_ratio = 0.5; }
         kill(&mut w, 4, 20);                                        // 천부장 그룹 0 의 맨 앞(동쪽 끝) 부대 4 를 약하게
         w.attack_move_node(1, 0, 3000.0, 400.0);
         run(&mut w, 6.0);
         assert!(w.roe_stats[2] >= 1, "교대 발동");
-        let others_front = (0..10).filter(|&u| u != 4).map(|u| w.units[u].dx).fold(f32::MIN, f32::max);
-        assert!(w.units[4].dx < others_front - 50.0, "약한 부대 4 는 더 이상 맨 앞이 아니고 건강한 부대가 앞에 섬: 4번 {} / 다른 부대 최전방 {others_front}", w.units[4].dx);
+        assert!((0..10).any(|u| w.units[u].dx > w.units[4].dx + 20.0 && u != 9), "약한 부대 4 보다 앞에 건강한 부대가 서 있음 (자리를 바꿈): 4번 x={}", w.units[4].dx);
     }
 
     /// 천부장 그룹 후퇴: 그룹 전력이 기준 아래이고 교전 중이면 종대로 빠져나가 더는 상위 명령을 따르지 않는다
