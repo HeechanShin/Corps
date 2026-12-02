@@ -35,6 +35,7 @@ export class Core {
    */
   shift_units(a: number, b: number, dx: number, dy: number): void;
   soldier_run(): boolean;
+  arrows_fired(): number;
   corps_active(corps: number): number;
   /**
    * 지금까지 입힌 피해 합계
@@ -105,6 +106,10 @@ export class Core {
    * 부대의 이동은 자기·천부장·만부장 명령 방향의 가중 평균 (가중치는 set_intent_weights)
    */
   order_move_node(level: number, idx: number, x: number, y: number): void;
+  /**
+   * 화살 i 의 [바닥 x, 바닥 y, 높이] (없으면 빈 배열)
+   */
+  projectile_pose(i: number): Float32Array;
   set_local_avoid(v: boolean): void;
   /**
    * 접근 시 걷는 대신 달려감 (기본 꺼짐)
@@ -121,7 +126,9 @@ export class Core {
   color_by_faction(): boolean;
   formation_radius(k: number): number;
   order_move_group(a: number, b: number, x: number, y: number): void;
+  projectile_count(): number;
   set_attack_range(v: number): void;
+  set_unit_archers(ui: number): void;
   soldier_approach(): boolean;
   attack_move_group(a: number, b: number, x: number, y: number): void;
   set_auto_approach(v: boolean): void;
@@ -141,6 +148,10 @@ export class Core {
    * 병사 속도 노이즈 진폭 (SOLDIER_NOISE × noise)
    */
   soldier_noise_amp(): number;
+  /**
+   * 대결 배치 때 천부장 그룹마다 맨 뒤 n개 부대를 궁병으로 (0 = 없음)
+   */
+  set_deploy_archers(n: number): void;
   /**
    * 명령 가중치 [백부장, 천부장, 만부장]
    */
@@ -270,6 +281,7 @@ export interface InitOutput {
   readonly __wbg_raster_free: (a: number, b: number) => void;
   readonly core_alive_count: (a: number) => number;
   readonly core_apply_formation: (a: number, b: number, c: number) => void;
+  readonly core_arrows_fired: (a: number) => number;
   readonly core_attack: (a: number) => number;
   readonly core_attack_move: (a: number, b: number, c: number, d: number) => void;
   readonly core_attack_move_group: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -312,6 +324,8 @@ export interface InitOutput {
   readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
   readonly core_plan_id: (a: number, b: number) => number;
   readonly core_plan_name: (a: number) => [number, number];
+  readonly core_projectile_count: (a: number) => number;
+  readonly core_projectile_pose: (a: number, b: number) => [number, number];
   readonly core_range_of: (a: number, b: number, c: number) => number;
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
@@ -328,6 +342,7 @@ export interface InitOutput {
   readonly core_set_death: (a: number, b: number) => void;
   readonly core_set_default_range: (a: number, b: number, c: number) => void;
   readonly core_set_default_stats: (a: number, b: number, c: number, d: number) => void;
+  readonly core_set_deploy_archers: (a: number, b: number) => void;
   readonly core_set_enemy_commander_collision: (a: number, b: number) => void;
   readonly core_set_faction: (a: number, b: number, c: number) => void;
   readonly core_set_intent_weights: (a: number, b: number, c: number, d: number) => void;
@@ -346,6 +361,7 @@ export interface InitOutput {
   readonly core_set_target_release: (a: number, b: number) => void;
   readonly core_set_targeting: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
+  readonly core_set_unit_archers: (a: number, b: number) => void;
   readonly core_set_unit_stats: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_set_use_flow: (a: number, b: number) => void;
   readonly core_setup_duel: (a: number, b: number) => void;

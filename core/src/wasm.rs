@@ -134,6 +134,14 @@ impl Core {
     pub fn set_roe_preset(&mut self, corps: usize, id: u8) { self.w.set_roe_preset(corps, id); }
     /// 수칙 발동 횟수 [부대 후퇴, 그룹 후퇴, 교대, 지원, 부대 복귀, 그룹 복귀]
     pub fn roe_stats(&self) -> Vec<u32> { self.w.roe_stats.to_vec() }
+    // ----- 원거리 공격 (궁병): 멀리서 쏘지만 느리고 약하다 (사거리 80 · 간격 1.8초 · 피해 0.4), 화살은 포물선으로 날아간다 -----
+    pub fn set_unit_archers(&mut self, ui: usize) { self.w.set_unit_archers(ui); }
+    /// 대결 배치 때 천부장 그룹마다 맨 뒤 n개 부대를 궁병으로 (0 = 없음)
+    pub fn set_deploy_archers(&mut self, n: usize) { self.w.deploy_archers = n; }
+    pub fn projectile_count(&self) -> usize { self.w.proj.len() }
+    /// 화살 i 의 [바닥 x, 바닥 y, 높이] (없으면 빈 배열)
+    pub fn projectile_pose(&self, i: usize) -> Vec<f32> { self.w.projectile_pose(i).map_or(vec![], |p| vec![p.0, p.1, p.2]) }
+    pub fn arrows_fired(&self) -> f64 { self.w.stat_arrows as f64 }
     pub fn set_local_avoid(&mut self, v: bool) { self.w.local_avoid = v; }
     pub fn local_avoid(&self) -> bool { self.w.local_avoid }
     pub fn set_use_flow(&mut self, v: bool) { self.w.use_flow = v; }

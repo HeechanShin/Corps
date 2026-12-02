@@ -213,7 +213,7 @@ impl World {
                     let soldiers_in_contact = if lvl == 0 {
                         let f = self.units[e].first;
                         (f..f + crate::formation::UNIT_SIZE).filter(|&s| self.alive(s) && self.targets.soldier.get(s).map_or(false, |&t| t >= 0 && {
-                            let t = t as usize; (self.sx[s] - self.sx[t]).hypot(self.sy[s] - self.sy[t]) < 10.0 })).count()
+                            let t = t as usize; (self.sx[s] - self.sx[t]).hypot(self.sy[s] - self.sy[t]) < 10.0f32.max(self.range_of_soldier(s)) })).count()
                     } else { 0 };
                     // 그룹·군단 단위도 마찬가지: 소속 부대 중 실제로 교전 중인(타겟을 잡은) 부대가 하나라도 있어야 멈춘다.
                     // (흩어진 부대 때문에 외곽 원이 커져 먼 적과 "닿은" 것으로 계산되면, 아무도 안 싸우는데 그룹 전체가 멈춰 대치하는 교착이 생긴다)

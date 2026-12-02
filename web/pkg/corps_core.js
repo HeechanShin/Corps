@@ -201,6 +201,13 @@ export class Core {
         return ret !== 0;
     }
     /**
+     * @returns {number}
+     */
+    arrows_fired() {
+        const ret = wasm.core_arrows_fired(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * @param {number} corps
      * @returns {number}
      */
@@ -441,6 +448,17 @@ export class Core {
         wasm.core_order_move_node(this.__wbg_ptr, level, idx, x, y);
     }
     /**
+     * 화살 i 의 [바닥 x, 바닥 y, 높이] (없으면 빈 배열)
+     * @param {number} i
+     * @returns {Float32Array}
+     */
+    projectile_pose(i) {
+        const ret = wasm.core_projectile_pose(this.__wbg_ptr, i);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
      * @param {boolean} v
      */
     set_local_avoid(v) {
@@ -511,10 +529,23 @@ export class Core {
         wasm.core_order_move_group(this.__wbg_ptr, a, b, x, y);
     }
     /**
+     * @returns {number}
+     */
+    projectile_count() {
+        const ret = wasm.core_projectile_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * @param {number} v
      */
     set_attack_range(v) {
         wasm.core_set_attack_range(this.__wbg_ptr, v);
+    }
+    /**
+     * @param {number} ui
+     */
+    set_unit_archers(ui) {
+        wasm.core_set_unit_archers(this.__wbg_ptr, ui);
     }
     /**
      * @returns {boolean}
@@ -591,6 +622,13 @@ export class Core {
     soldier_noise_amp() {
         const ret = wasm.core_soldier_noise_amp(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * 대결 배치 때 천부장 그룹마다 맨 뒤 n개 부대를 궁병으로 (0 = 없음)
+     * @param {number} n
+     */
+    set_deploy_archers(n) {
+        wasm.core_set_deploy_archers(this.__wbg_ptr, n);
     }
     /**
      * 명령 가중치 [백부장, 천부장, 만부장]

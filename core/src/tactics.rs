@@ -158,6 +158,7 @@ impl World {
                 (self.units[x].dx * px + self.units[x].dy * py).partial_cmp(&(self.units[y].dx * px + self.units[y].dy * py)).unwrap_or(std::cmp::Ordering::Equal)
             });
             let lat = (rank as f32 - (ng as f32 - 1.0) / 2.0) * sl;
+            for &ui in us.iter().rev().take(self.deploy_archers) { self.set_unit_archers(ui); }   // 맨 뒤 부대들은 궁병 (뒤에서 쏜다)
             for (j, &ui) in us.iter().enumerate() {
                 let dep = ((G1 as f32 - 1.0) / 2.0 - j as f32) * sd;   // j=0 이 맨 앞
                 let (x, y) = (oc.0 + px * lat + u.0 * dep, oc.1 + py * lat + u.1 * dep);

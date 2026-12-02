@@ -14,6 +14,10 @@ const STICK: [u8; 3] = [255, 236, 170];   // 공격 막대 색
 
 fn pack(c: [u8; 3]) -> u32 { c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16 | 0xff00_0000 }
 
+/// 화살 / 화살 그림자 색
+const ARROW: [u8; 3] = [255, 238, 160];
+const SHADOW: [u8; 3] = [52, 56, 64];
+
 pub struct Raster {
     w: usize,
     h: usize,
@@ -82,6 +86,14 @@ impl Raster {
                 let half = size as f32 * 0.5;
                 self.stamp(((px - cam_x) * scale - half).round() as i32, ((py - cam_y) * scale - half).round() as i32, size, color);
             }
+        }
+        // 날아가는 화살: 바닥에 그림자(어두운 점)를 두고, 포물선 높이만큼 위로 띄운 밝은 점을 그린다
+        let asize = ((scale * 0.9).round() as i32).max(1);
+        for i in 0..world.proj.len() {
+            let Some((x, y, h)) = world.projectile_pose(i) else { continue };
+            let (sx, sy) = ((x - cam_x) * scale, (y - cam_y) * scale);
+            self.stamp(sx.round() as i32, sy.round() as i32, asize, pack(SHADOW));
+            self.stamp(sx.round() as i32, (sy - h * scale).round() as i32, asize, pack(ARROW));
         }
         // 공격 막대: 휘두르는 중인 병사의 선분을 그린다 (끝에서 배경색으로 흐려짐)
         let thick = ((scale * 0.15).round() as i32).max(1);   // 가는 검: 배율에 비례하되 최소 1픽셀

@@ -41,6 +41,7 @@
   <label>오른쪽(청색) <select id="planB"></select></label><br>
   <label>왼쪽 수칙 <select id="roeA"></select></label><br>
   <label>오른쪽 수칙 <select id="roeB"></select></label><br>
+  <label>궁병 <select id="archers"><option value="0">없음</option><option value="2">천부장 그룹마다 뒤 2개 부대</option><option value="3">천부장 그룹마다 뒤 3개 부대</option><option value="5">천부장 그룹마다 뒤 5개 부대</option></select></label><br>
   <label><input type="checkbox" id="duelTerrain"> 장애물 전장 (능선 + 틈 2개 + 숲·늪)</label><br>
   <button class="btn" id="duelGo" style="margin-top:6px">대결 시작</button>
   <div id="duelInfo" style="margin-top:4px"></div>
@@ -256,6 +257,7 @@ for (const id of ['roeA', 'roeB']) { const s = document.getElementById(id); ROE_
 for (const id of ['planA', 'planB']) { const s = document.getElementById(id); PLAN_NAMES.forEach((n, i) => s.add(new Option(n, i + 1))); }
 document.getElementById('planB').value = 3;
 document.getElementById('duelGo').onclick = () => {
+  core.set_deploy_archers(+document.getElementById('archers').value);   // 배치할 때 각 그룹의 맨 뒤 부대를 궁병으로
   const obst = document.getElementById('duelTerrain').checked;
   if (obst) core.setup_duel_obstacles(2500); else { core.terrain_clear(); core.setup_duel(2500); }
   core.set_roam(false); core.set_color_by_faction(true); core.set_time_scale(timeScale = 2); selected = -1; hideMenu();

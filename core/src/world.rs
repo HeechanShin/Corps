@@ -210,6 +210,14 @@ pub struct World {
     pub color_by_faction: bool,
     pub attack: bool,
     pub attack_range: f32,
+    /// 병사별 공격 거리 (병사 원 사이 간격). 0 이하면 전역 `attack_range`(근접). 원거리 병사는 이 값이 크고, 쏜 화살은 포물선으로 날아가 도착해야 피해를 준다
+    pub atk_rng: Vec<f32>,
+    pub proj: Vec<crate::combat::Projectile>,
+    /// 화살 속도 (px/초)
+    pub proj_speed: f32,
+    pub stat_arrows: u64,
+    /// 배치할 때 천부장 그룹마다 맨 뒤 몇 개 부대를 궁병으로 편성할지 (0 = 없음)
+    pub deploy_archers: usize,
     pub attack_interval: f32,
     /// 타겟 유지: 해제 범위 = 범위 × release_factor (≤0 이면 유지 안 함 = 매번 가장 가까운 적),
     /// 새로 찾은 적이 현재 타겟보다 (범위 × switch_margin) 넘게 가까워야 갈아탐
@@ -314,6 +322,7 @@ impl World {
             color_by_faction: false,
             attack: true,
             attack_range: 2.0,
+            atk_rng: Vec::new(), proj: Vec::new(), proj_speed: 240.0, stat_arrows: 0, deploy_archers: 0,
             attack_interval: 0.6,
             release_factor: 1.5,
             switch_margin: 0.25,
@@ -353,6 +362,7 @@ impl World {
     pub fn reset(&mut self) {
         self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear(); self.ph.clear();
         self.unit_alive.clear(); self.pack_dirty.clear(); self.pack_cd.clear(); self.atk_done.clear();
+        self.atk_rng.clear(); self.proj.clear();
         self.apx.clear(); self.apy.clear(); self.hp.clear(); self.hp_max.clear(); self.atk_power.clear(); self.atk_int.clear();
         self.atk_cd.clear(); self.shk_t.clear(); self.shk_x.clear(); self.shk_y.clear(); self.swg_t.clear(); self.swg_a.clear(); self.ox.clear(); self.oy.clear();
         self.soldier_range.clear(); self.unit_range.clear(); self.g1_range.clear(); self.g2_range.clear();
@@ -377,7 +387,7 @@ impl World {
             self.ph.push(ph);
             self.soldier_range.push(self.default_range[0]);
             let cd = self.rng.f32() * self.attack_interval;
-            self.apx.push(0.0); self.apy.push(0.0); self.atk_done.push(0);
+            self.apx.push(0.0); self.apy.push(0.0); self.atk_done.push(0); self.atk_rng.push(0.0);
             self.hp.push(self.default_hp); self.hp_max.push(self.default_hp); self.atk_power.push(self.default_attack); self.atk_int.push(self.attack_interval);
             self.atk_cd.push(cd); self.shk_t.push(f32::INFINITY); self.shk_x.push(0.0); self.shk_y.push(0.0); self.swg_t.push(f32::INFINITY); self.swg_a.push(0.0); self.ox.push(0.0); self.oy.push(0.0);
         }
@@ -744,6 +754,7 @@ impl World {
         self.frame += 1;
         if self.targeting && self.frame % self.target_interval.max(1) as u64 == 0 { self.update_targets_with(self.soldier_collision); }
         if self.attack { self.update_attacks(dt); }
+        self.update_projectiles(dt);
         self.update_shake(dt);
         self.update_swing(dt);
         self.update_packing(dt);

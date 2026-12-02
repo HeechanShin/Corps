@@ -20,11 +20,26 @@ pub const SWING_ARC: f32 = 1.9;
 pub const STICK_LEN: f32 = 2.0;
 pub const STICK_START: f32 = 0.5;
 
+/// 날아가는 화살
+#[derive(Clone, Copy, Debug)]
+pub struct Projectile { pub x0: f32, pub y0: f32, pub t: f32, pub dur: f32, pub shooter: u32, pub victim: u32, pub dmg: f32 }
+
+/// 활 병사 기본값: 멀리서 쏘지만 느리고 약하다
+pub const ARCHER_RANGE: f32 = 80.0;
+pub const ARCHER_INTERVAL: f32 = 1.8;
+pub const ARCHER_DAMAGE: f32 = 0.4;
+/// 포물선 최대 높이(px)
+const ARC_MAX: f32 = 22.0;
+
 impl World {
+    /// 병사 a 의 공격 거리 (병사 원 사이 간격). 원거리 병사는 개별 값, 근접은 전역 값
+    #[inline] pub fn range_of_soldier(&self, a: usize) -> f32 { let r = self.atk_rng.get(a).copied().unwrap_or(0.0); if r > 0.0 { r } else { self.attack_range } }
+    /// 원거리(활) 병사인가: 공격 거리가 근접의 1.5배를 넘으면 화살을 쏜다
+    #[inline] pub fn is_ranged(&self, a: usize) -> bool { self.range_of_soldier(a) > self.attack_range * 1.5 + 0.5 }
+
     /// 공격 처리는 두 단계로 나눈다 (병사 번호 순서에 따른 유불리가 생기지 않도록):
-    ///  1단계 — 모으기: 프레임 **시작 시점** 상태(생존·위치·타겟)만 보고, 쿨다운이 끝나고 접촉 거리 안인 병사들의 공격 동작을 전부 모은다.
-    ///  2단계 — 적용: 모인 동작을 한꺼번에 적용한다 (피해, 사망, 떨림). 같은 프레임에 죽는 병사도 그 프레임의 공격은 마저 한다.
-    /// (한 번에 처리하면 번호가 앞선 병사가 먼저 쳐서 맞은 쪽이 반격하기 전에 죽는다 → 번호가 앞선 진영이 유리했다)
+    ///  1단계 — 모으기: 프레임 **시작 시점** 상태(생존·위치·타겟)만 보고, 쿨다운이 끝나고 공격 거리 안인 병사들의 공격 동작을 전부 모은다.
+    ///  2단계 — 적용: 근접은 즉시 피해, 원거리는 화살을 날린다 (피해는 화살이 도착할 때). 같은 프레임에 죽는 병사도 그 프레임의 공격은 마저 한다.
     pub fn update_attacks(&mut self, dt: f32) {
         let n = self.soldier_count();
         if self.targets.soldier.len() != n || self.atk_cd.len() != n { return; }
@@ -41,9 +56,9 @@ impl World {
             if !self.alive(b) { continue; }                      // 타겟이 이미 죽었으면 (다음 타겟 갱신 전까지) 공격하지 않음
             let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
             let d = dx.hypot(dy);
-            if d < 1e-4 || d - 2.0 * SOLDIER_R > self.attack_range { continue; }
+            if d < 1e-4 || d - 2.0 * SOLDIER_R > self.range_of_soldier(a) { continue; }
             self.atk_cd[a] = self.atk_int[a];                          // 공격속도: 공격 간격(초). 병사별 값 (업그레이드로 변경 가능)
-            self.swg_t[a] = 0.0; self.swg_a[a] = dy.atan2(dx);                                      // 공격: 막대가 타겟 쪽으로 휘둘러짐
+            if !self.is_ranged(a) { self.swg_t[a] = 0.0; self.swg_a[a] = dy.atan2(dx); }   // 근접: 막대가 타겟 쪽으로 휘둘러짐 (활은 화살이 날아감)
             acts.push((a as u32, b as u32));
         }
         // 2단계: 적용
@@ -51,24 +66,77 @@ impl World {
             let (a, b) = (a as usize, b as usize);
             let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
             let d = dx.hypot(dy).max(1e-4);
-            let (ux, uy) = (dx / d, dy / d);
-            self.shk_t[b] = 0.0; self.shk_x[b] = ux * AMP_HIT; self.shk_y[b] = uy * AMP_HIT;        // 피격: 맞은 반대(공격자에서 멀어지는) 방향으로 떨림
-            self.stat_attacks += 1;
-            // 피해: 공격자의 공격력만큼 체력이 줄어든다 (0 아래로는 내려가지 않음)
-            let before = self.hp[b];
-            let dealt = self.atk_power[a].min(before);
-            self.hp[b] = (before - self.atk_power[a]).max(0.0);
-            self.stat_damage += dealt as f64;
             self.atk_done[a] += 1;
-            if self.death && before > 0.0 && self.hp[b] <= 0.0 {            // 사망: 생존 수 감소, 진행 중인 모션·타겟 정리
-                self.unit_alive[b / crate::formation::UNIT_SIZE] -= 1;
-                self.pack_dirty[b / crate::formation::UNIT_SIZE] = true;          // 남은 병사가 앞으로 채우도록 재배치 예약
-                self.stat_deaths += 1;
-                self.shk_t[b] = f32::INFINITY; self.swg_t[b] = f32::INFINITY; self.ox[b] = 0.0; self.oy[b] = 0.0;
-                self.targets.soldier[b] = -1;
+            if self.is_ranged(a) {
+                // 화살: 쏜 자리에서 타겟 쪽으로 포물선을 그리며 날아가고, 도착하면 피해 (타겟이 움직였으면 도착 지점도 따라간다)
+                self.proj.push(Projectile { x0: self.sx[a], y0: self.sy[a], t: 0.0, dur: (d / self.proj_speed.max(10.0)).max(0.12), shooter: a as u32, victim: b as u32, dmg: self.atk_power[a] });
+                self.stat_arrows += 1;
+            } else {
+                self.apply_hit(a, b, self.atk_power[a], dx / d, dy / d);
             }
         }
         self.attack_buf = acts;
+    }
+
+    /// b 가 a 에게 피해를 입는다 (ux,uy = 공격 방향): 피격 떨림, 체력 감소, 사망 처리
+    fn apply_hit(&mut self, _a: usize, b: usize, dmg: f32, ux: f32, uy: f32) {
+        self.shk_t[b] = 0.0; self.shk_x[b] = ux * AMP_HIT; self.shk_y[b] = uy * AMP_HIT;        // 피격: 맞은 반대(공격자에서 멀어지는) 방향으로 떨림
+        self.stat_attacks += 1;
+        // 피해: 공격자의 공격력만큼 체력이 줄어든다 (0 아래로는 내려가지 않음)
+        let before = self.hp[b];
+        let dealt = dmg.min(before);
+        self.hp[b] = (before - dmg).max(0.0);
+        self.stat_damage += dealt as f64;
+        if self.death && before > 0.0 && self.hp[b] <= 0.0 {            // 사망: 생존 수 감소, 진행 중인 모션·타겟 정리
+            self.unit_alive[b / crate::formation::UNIT_SIZE] -= 1;
+            self.pack_dirty[b / crate::formation::UNIT_SIZE] = true;          // 남은 병사가 앞으로 채우도록 재배치 예약
+            self.stat_deaths += 1;
+            self.shk_t[b] = f32::INFINITY; self.swg_t[b] = f32::INFINITY; self.ox[b] = 0.0; self.oy[b] = 0.0;
+            self.targets.soldier[b] = -1;
+        }
+    }
+
+    /// 화살 이동·도착 처리 (매 프레임). 도착한 화살은 피해를 주고 사라진다. 타겟이 이미 죽었으면 허공으로 사라진다
+    pub fn update_projectiles(&mut self, dt: f32) {
+        if self.proj.is_empty() { return; }
+        let mut i = 0;
+        while i < self.proj.len() {
+            self.proj[i].t += dt;
+            if self.proj[i].t >= self.proj[i].dur {
+                let p = self.proj.swap_remove(i);
+                let (a, b) = (p.shooter as usize, p.victim as usize);
+                if b < self.hp.len() && self.alive(b) {
+                    let (dx, dy) = (self.sx[b] - p.x0, self.sy[b] - p.y0);
+                    let d = dx.hypot(dy).max(1e-4);
+                    self.apply_hit(a, b, p.dmg, dx / d, dy / d);
+                }
+            } else { i += 1; }
+        }
+    }
+
+    /// 날아가는 화살 i 의 화면 위치: (바닥 x, 바닥 y, 높이). 바닥 위치는 쏜 자리에서 (타겟의 현재 위치)로 직선, 높이는 포물선 (가운데에서 최대)
+    pub fn projectile_pose(&self, i: usize) -> Option<(f32, f32, f32)> {
+        let p = self.proj.get(i)?;
+        let b = p.victim as usize;
+        let (tx, ty) = (self.sx.get(b).copied()?, self.sy.get(b).copied()?);
+        let f = (p.t / p.dur).clamp(0.0, 1.0);
+        let len = (tx - p.x0).hypot(ty - p.y0);
+        let peak = (len * 0.25).min(ARC_MAX);                    // 멀수록 높이 쏘지만 한계가 있다
+        Some((p.x0 + (tx - p.x0) * f, p.y0 + (ty - p.y0) * f, 4.0 * peak * f * (1.0 - f)))
+    }
+
+    /// 원거리 병사로 만든다: 공격 거리 range(병사 원 사이 간격), 공격 간격 interval(초), 화살 한 발의 피해 dmg. 타겟 범위도 공격 거리만큼 넓힌다
+    pub fn set_soldier_ranged(&mut self, i: usize, range: f32, interval: f32, dmg: f32) {
+        if i >= self.hp.len() { return; }
+        self.atk_rng[i] = range; self.atk_int[i] = interval; self.atk_power[i] = dmg;
+        self.soldier_range[i] = self.soldier_range[i].max(range);
+        self.soldier_range_max = self.soldier_range_max.max(range);
+    }
+    /// 부대(100명) 전체를 원거리 부대로: 기본 활 — 거리 80, 간격 1.8초(근접 0.6초의 3배 느림), 피해 0.4(근접 1.0의 0.4배)
+    pub fn set_unit_archers(&mut self, ui: usize) {
+        if ui >= self.units.len() { return; }
+        let f = self.units[ui].first;
+        for i in f..f + crate::formation::UNIT_SIZE { self.set_soldier_ranged(i, ARCHER_RANGE, ARCHER_INTERVAL, ARCHER_DAMAGE); }
     }
 
     /// 전 병사의 능력치를 통일하고, 앞으로 생길 병사의 기본값도 바꾼다. 체력은 가득 채운다.
@@ -447,5 +515,73 @@ mod tests {
         assert!(!plain_stopped && cmd_stopped, "일반 이동은 멈추지 않고 지나가고(3초에 이미 통과), 공격 명령은 적 앞에서 교전하느라 멈춰 있음");
         assert_eq!(cmd.unit_alive[1], 0, "공격 명령은 만난 적을 전부 처치");
         assert!(plain.unit_alive[1] > 0, "일반 이동으로는 적을 전멸시키지 못함 (B 생존 {})", plain.unit_alive[1]);
+    }
+
+    // ---------- 원거리 공격 (궁병) ----------
+
+    /// 궁병 부대 A(부대 0)와 근접 부대 B(부대 1)를 사거리 안(중심 거리 70)에 정지 상태로 마주 세운다
+    fn archers_vs_melee() -> World {
+        let mut w = World::new(1);
+        w.spawn(2); w.roam = false;
+        w.set_faction(0, 0); w.set_faction(1, 1);
+        w.shift_units(1, 2, -(w.units[1].dx - w.units[0].dx) + 70.0, -(w.units[1].dy - w.units[0].dy), true);
+        w.set_unit_archers(0);
+        w
+    }
+
+    #[test]
+    fn archers_shoot_from_beyond_melee_reach_and_take_no_return_fire() {
+        let mut w = archers_vs_melee();
+        for _ in 0..(60 * 10) { w.update(1.0 / 60.0); }
+        let hp = |u: usize| (u * 100..u * 100 + 100).map(|i| w.hp[i]).sum::<f32>();
+        assert!(w.stat_arrows > 50, "화살을 쏨 ({})", w.stat_arrows);
+        assert!(hp(1) < 1000.0 - 20.0, "근접 부대가 맞음: 남은 체력 {}", hp(1));
+        assert!((hp(0) - 1000.0).abs() < 1e-3, "궁병은 반격받지 않음 (근접은 사거리 2·타겟 범위 10)");
+    }
+
+    #[test]
+    fn archers_are_slow_and_weak_compared_with_melee() {
+        let mut w = archers_vs_melee();
+        for _ in 0..(60 * 12) { w.update(1.0 / 60.0); }
+        let archers = (0..100).filter(|&i| w.alive(i)).count() as f64;
+        let rate = w.stat_arrows as f64 / (archers * 12.0);   // 병사당 초당 발사 수
+        assert!(rate > 0.35 && rate < 0.6, "간격 1.8초 → 초당 약 0.55발 이하: {rate:.2}");
+        assert!((w.stat_damage / w.stat_arrows.max(1) as f64 - 0.4).abs() < 0.1, "한 발 피해 0.4 (근접 1.0): {}", w.stat_damage / w.stat_arrows.max(1) as f64);
+        // 근접 병사 한 명의 초당 피해 1.0/0.6=1.67 에 비해 궁병은 0.4/1.8=0.22 (약 13%)
+        assert!(0.4 / 1.8 < 0.15 * (1.0 / 0.6));
+    }
+
+    #[test]
+    fn an_arrow_deals_damage_only_when_it_lands_and_flies_in_an_arc() {
+        let mut w = archers_vs_melee();
+        let mut first_flight = None;
+        let mut dmg_before_landing = 0.0;
+        for step in 0..(60 * 6) {
+            w.update(1.0 / 60.0);
+            if first_flight.is_none() && !w.proj.is_empty() { first_flight = Some(step); dmg_before_landing = w.stat_damage; }
+        }
+        assert!(first_flight.is_some(), "화살이 날아감");
+        assert_eq!(dmg_before_landing, 0.0, "날아가는 동안에는 피해가 없음 (도착해야 맞음)");
+        assert!(w.stat_damage > 0.0, "도착한 뒤 피해");
+        // 포물선: 출발 높이 0, 가운데 최대, 도착 높이 0
+        let mut w = archers_vs_melee();
+        for _ in 0..200 { w.update(1.0 / 60.0); if !w.proj.is_empty() { break; } }
+        let p = w.proj[0];
+        let h_at = |w: &mut World, f: f32| { w.proj[0].t = p.dur * f; w.projectile_pose(0).unwrap().2 };
+        let (h0, hm, h1) = (h_at(&mut w, 0.0), h_at(&mut w, 0.5), h_at(&mut w, 0.99));
+        assert!(h0 < 0.01 && h1 < 1.0 && hm > 3.0, "높이 {h0} → {hm} → {h1}");
+        assert!(h_at(&mut w, 0.25) < hm && h_at(&mut w, 0.75) < hm, "가운데가 가장 높음");
+    }
+
+    #[test]
+    fn archers_stop_at_standoff_distance_instead_of_closing_to_melee() {
+        let mut w = archers_vs_melee();
+        w.shift_units(1, 2, 150.0, 0.0, true);                        // 사거리 밖에서 시작: 다가가서 서야 한다
+        w.attack_move(0, 600.0, w.units[0].dy);
+        for _ in 0..(60 * 15) { w.update(1.0 / 60.0); }
+        let mut dmin = f32::MAX;
+        for a in 0..100 { if !w.alive(a) { continue; } let t = w.targets.soldier[a]; if t >= 0 { let b = t as usize; dmin = dmin.min((w.sx[a] - w.sx[b]).hypot(w.sy[a] - w.sy[b])); } }
+        assert!(w.stat_arrows > 0);
+        assert!(dmin > 25.0, "궁병은 사거리 안에서 멈춰 서서 쏜다 (가장 가까운 타겟 거리 {dmin})");
     }
 }

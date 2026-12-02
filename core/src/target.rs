@@ -247,15 +247,16 @@ impl World {
             if t >= 0 && !self.alive(t as usize) { t = -1; }   // 타겟이 이미 죽었으면 없는 것으로
             // 슬롯에서 벗어날 수 있는 최대 거리: 알아챈 적(타겟 범위 안)에게는 항상 닿을 수 있어야 한다 → max(기본 8, 범위 − 공격 거리).
             // (범위가 이탈 한계+공격 거리보다 크면, 알아챘는데도 닿지 못해 양쪽이 서로를 보고 멈춰 서는 교착이 생긴다)
-            let leash = if self.units[a / UNIT_SIZE].attack_cmd { self.cmd_leash.max(SOLDIER_LEASH) } else { SOLDIER_LEASH.max(self.soldier_range[a] - self.attack_range) };
+            let leash = if self.units[a / UNIT_SIZE].attack_cmd { self.cmd_leash.max(SOLDIER_LEASH) } else { SOLDIER_LEASH.max(self.soldier_range[a] - self.range_of_soldier(a)) };
             if t >= 0 {
                 let b = t as usize;
                 let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
                 let d = dx.hypot(dy);
                 let len = ox.hypot(oy);
+                let stand_off = if self.is_ranged(a) { 0.85 * self.range_of_soldier(a) } else { 0.0 };   // 궁병은 사거리 안에 들어오면 멈춰 서서 쏜다
                 if len > leash {                                                // 한계를 넘은 오프셋(공격 명령이 끝난 직후 등)은 한계까지 부드럽게 줄임
                     let k = (step / len).min(1.0); ox -= ox * k; oy -= oy * k;
-                } else if d - 2.0 * SOLDIER_R > 0.0 && d > 1e-4 {              // 아직 안 맞닿았으면 타겟 쪽으로
+                } else if d - 2.0 * SOLDIER_R > stand_off && d > 1e-4 {        // 아직 공격 거리(근접은 접촉, 원거리는 사거리의 85%)에 못 들어왔으면 타겟 쪽으로
                     ox += dx / d * step; oy += dy / d * step;
                     let len = ox.hypot(oy);
                     if len > leash { ox *= leash / len; oy *= leash / len; }
