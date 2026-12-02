@@ -17,7 +17,7 @@ fn main() {
         w.setup_duel(2500.0);
         for o in &opts { match o.as_str() {
             "noavoid" => w.local_avoid = false, "nocoh" => w.cohesion = false, "nosolcol" => w.soldier_collision = false,
-            "noapproach" => w.soldier_approach = false, "noflow" => w.use_flow = false, _ => {} } }
+            "noapproach" => w.soldier_approach = false, "noflow" => w.use_path = false, _ => {} } }
         w.set_plan(0, Plan::Charge); w.set_plan(1, Plan::Charge);
         let mut t = 0.0; while t < tend { w.update(1.0 / 30.0); t += 1.0 / 30.0; }
         out.lock().unwrap().push((10000.0 - w.corps_alive(0) as f64) - (10000.0 - w.corps_alive(1) as f64));   // 왼쪽 사망 − 오른쪽 사망

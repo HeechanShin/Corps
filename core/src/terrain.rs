@@ -413,7 +413,7 @@ mod world_tests {
     fn a_large_wall_stops_a_unit_and_soldiers_never_stand_inside_obstacles() {
         let mut w = world();
         let (x, y) = (w.units[0].dx, w.units[0].dy);
-        w.terrain.paint_rect(x + 300.0, y - 1500.0, x + 340.0, y + 1500.0, KIND_LARGE);
+        w.terrain.paint_rect(x + 300.0, 0.0, x + 340.0, 8192.0, KIND_LARGE);   // 지도 끝까지 이어진 벽: 돌아갈 길이 없다
         w.terrain.rebuild();
         w.order_move(0, x + 800.0, y);
         for _ in 0..(60 * 10) { w.update(1.0 / 60.0); }
@@ -471,7 +471,7 @@ mod path_world_tests {
     fn flow_field_lets_a_unit_go_around_a_wall_it_would_otherwise_hit() {
         let run = |flow: bool| {
             let mut w = world();
-            w.use_flow = flow;
+            w.use_path = flow;
             let (x, y) = (w.units[0].dx, w.units[0].dy);
             w.terrain.paint_rect(x + 300.0, y - 3000.0, x + 380.0, y + 200.0, KIND_LARGE);
             w.terrain.paint_rect(x + 300.0, y + 500.0, x + 380.0, y + 4000.0, KIND_LARGE);   // 틈: y+200 ~ y+500 (직선 아래쪽)

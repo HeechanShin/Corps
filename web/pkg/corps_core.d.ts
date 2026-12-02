@@ -9,7 +9,7 @@ export class Core {
   order_move(ui: number, x: number, y: number): void;
   set_attack(v: boolean): void;
   /**
-   * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+   * A* 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
    * 부대 사이 국소 회피 on/off (기본 켜짐)
    * 두 군단(0=왼쪽·진영0, 1=오른쪽·진영1)을 마주 보게 배치 (각 1만 명)
    */
@@ -51,7 +51,7 @@ export class Core {
    */
   group_circle(level: number, idx: number): Float32Array;
   set_cohesion(v: boolean): void;
-  set_use_flow(v: boolean): void;
+  set_use_path(v: boolean): void;
   /**
    * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
    */
@@ -84,9 +84,9 @@ export class Core {
   terrain_clear(): void;
   terrain_image(level: number): Uint8Array;
   /**
-   * 지금까지 계산한 흐름장 수
+   * 지금까지 실행한 A* 횟수
    */
-  flows_computed(): number;
+  paths_computed(): number;
   /**
    * 교전 수칙 세트를 군단 전체에 건다: 0 없음 1 부대 교대 2 후퇴(부대 25%·그룹 40%) 3 그룹 지원 4 접촉 시 방진 5 전부
    */
@@ -236,7 +236,7 @@ export class Core {
   set_plan(corps: number, id: number): void;
   set_roam(v: boolean): void;
   sim_time(): number;
-  use_flow(): boolean;
+  use_path(): boolean;
   pick_unit(wx: number, wy: number, zoom: number): number;
   static plan_name(id: number): string;
   /**
@@ -303,7 +303,6 @@ export interface InitOutput {
   readonly core_death: (a: number) => number;
   readonly core_deaths_total: (a: number) => number;
   readonly core_debug_groups: (a: number, b: number) => [number, number];
-  readonly core_flows_computed: (a: number) => number;
   readonly core_follow_step: (a: number, b: number) => void;
   readonly core_formation_count: (a: number) => number;
   readonly core_formation_radius: (a: number, b: number) => number;
@@ -320,6 +319,7 @@ export interface InitOutput {
   readonly core_order_move_group: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_order_move_node: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_palette: (a: number) => [number, number];
+  readonly core_paths_computed: (a: number) => number;
   readonly core_ph_ptr: (a: number) => number;
   readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
   readonly core_plan_id: (a: number, b: number) => number;
@@ -363,7 +363,7 @@ export interface InitOutput {
   readonly core_set_time_scale: (a: number, b: number) => void;
   readonly core_set_unit_archers: (a: number, b: number) => void;
   readonly core_set_unit_stats: (a: number, b: number, c: number, d: number, e: number) => void;
-  readonly core_set_use_flow: (a: number, b: number) => void;
+  readonly core_set_use_path: (a: number, b: number) => void;
   readonly core_setup_duel: (a: number, b: number) => void;
   readonly core_setup_duel_obstacles: (a: number, b: number) => void;
   readonly core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -398,7 +398,7 @@ export interface InitOutput {
   readonly core_unit_info: (a: number, b: number) => [number, number];
   readonly core_unit_size: (a: number) => number;
   readonly core_update: (a: number, b: number) => void;
-  readonly core_use_flow: (a: number) => number;
+  readonly core_use_path: (a: number) => number;
   readonly raster_new: () => number;
   readonly raster_out_ptr: (a: number) => number;
   readonly raster_render: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;

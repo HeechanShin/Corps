@@ -139,9 +139,9 @@ pub struct World {
     pub g1_detached: Vec<bool>,
     /// 위계별 지형 (장애물·속도 지형)
     pub terrain: crate::terrain::Terrain,
-    /// 흐름장 길찾기 (지형이 있을 때 이동 명령이 장애물을 돌아가게). 끄면 직선
+    /// A* 길찾기 (지형이 있을 때 이동 명령이 장애물을 돌아가게). 끄면 직선
     pub pathing: crate::path::Pather,
-    pub use_flow: bool,
+    pub use_path: bool,
     /// 부대 사이 국소 회피 (아군끼리 예측 충돌 시 비켜 가고, 앞 부대가 막히면 속도를 맞춰 줄을 섬). 기본 켜짐
     pub local_avoid: bool,
     /// 군단별 작전 상태 (작전 없음이면 기존대로 직접 명령만)
@@ -281,7 +281,7 @@ impl World {
             g1_detached: Vec::new(),
             terrain: crate::terrain::Terrain::new(1024, 1024),
             pathing: crate::path::Pather::default(),
-            use_flow: true,
+            use_path: true,
             local_avoid: true,
             tac: Vec::new(),
             tac_clock: 0.0,

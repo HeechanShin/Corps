@@ -113,7 +113,7 @@ impl Core {
     /// 명령 중인 단위: [level, 중심x, 중심y, 목적지x, 목적지y, 공격(1/0)] 반복
     pub fn order_lines(&self) -> Vec<f32> { self.w.order_lines() }
     // ----- 지형 (위계별 LOD): 종류 0 평지 1 진흙(×0.7) 2 늪(×0.4) 3 작은 장애물 4 중간 장애물 5 큰 장애물 -----
-    /// 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+    /// A* 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
     /// 부대 사이 국소 회피 on/off (기본 켜짐)
     // ----- 작전(교전 수칙): 군단 m 이 작전을 고르면 천부장 그룹들에게 역할과 단계별 명령을 낸다 -----
     /// 두 군단(0=왼쪽·진영0, 1=오른쪽·진영1)을 마주 보게 배치 (각 1만 명)
@@ -144,10 +144,10 @@ impl Core {
     pub fn arrows_fired(&self) -> f64 { self.w.stat_arrows as f64 }
     pub fn set_local_avoid(&mut self, v: bool) { self.w.local_avoid = v; }
     pub fn local_avoid(&self) -> bool { self.w.local_avoid }
-    pub fn set_use_flow(&mut self, v: bool) { self.w.use_flow = v; }
-    pub fn use_flow(&self) -> bool { self.w.use_flow }
-    /// 지금까지 계산한 흐름장 수
-    pub fn flows_computed(&self) -> f64 { self.w.pathing.computed as f64 }
+    pub fn set_use_path(&mut self, v: bool) { self.w.use_path = v; }
+    pub fn use_path(&self) -> bool { self.w.use_path }
+    /// 지금까지 실행한 A* 횟수
+    pub fn paths_computed(&self) -> f64 { self.w.pathing.computed as f64 }
     pub fn terrain_demo(&mut self, seed: u32) { self.w.terrain.demo(seed); }
     pub fn terrain_clear(&mut self) { self.w.terrain.clear(); }
     pub fn terrain_paint_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, kind: u8) { self.w.terrain.paint_rect(x0, y0, x1, y1, kind); }

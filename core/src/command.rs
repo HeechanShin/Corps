@@ -124,6 +124,7 @@ impl World {
     pub(crate) fn update_commands(&mut self, dt: f32) {
         let nu = self.units.len();
         if nu == 0 { return; }
+        self.pathing.step();
         let n1 = self.orders[1].len();
         let n2 = self.orders[2].len();
         let tgt = |v: &Vec<i32>, i: usize| v.get(i).copied().unwrap_or(-1);
@@ -159,7 +160,7 @@ impl World {
                 if o.attack && busy[lvl][n] { o.stuck = 0.0; o.prev = f32::MAX; continue; }   // (공격 명령만: 일반 이동은 교전과 무관하게 도착하면 끝)   // 교전 중에는 도착·포기 판정 보류
                 if d < 0.5 { *o = Order::default(); continue; }
                 // 지형이 있으면 흐름장 방향과 (길을 따라 잰) 남은 거리. 돌아가는 길에서는 직선거리가 늘어도 진전으로 봐야 한다
-                let flow = if self.use_flow { self.pathing.direction(&self.terrain, lvl + 1, c.0, c.1, o.gx, o.gy) } else { None };
+                let flow = if self.use_path { self.pathing.direction(&self.terrain, ((lvl as u64) << 32) | n as u64, lvl + 1, c.0, c.1, o.gx, o.gy) } else { None };
                 let rem = flow.map_or(d, |f| f.2);
                 dirv[lvl][n] = flow.map(|f| (f.0, f.1, f.3));
                 if rem > o.prev - 0.2 * max_step { if !yb[lvl][n] { o.stuck += dt } } else { o.stuck = 0.0 }
@@ -206,7 +207,7 @@ impl World {
                     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
                     let d = dx.hypot(dy);
                     // 장애물에 가로막혀 직선으로 갈 수 없으면 흐름장 방향으로 돌아서 접근 (그 위계가 지날 수 있는 길로)
-                    let flow = if g > 0.0 && self.use_flow { self.pathing.direction(&self.terrain, lvl + 1, from.0, from.1, to.0, to.1) } else { None };
+                    let flow = if g > 0.0 && self.use_path { self.pathing.direction(&self.terrain, (1u64 << 40) | ((lvl as u64) << 32) | e as u64, lvl + 1, from.0, from.1, to.0, to.1) } else { None };
                     if let Some((ux, uy, _, false)) = flow { eng[lvl][e] = Some((ux * ratio[lvl], uy * ratio[lvl])); continue; }
                     // 부대(백) 단위는 병사들이 실제로 맞붙었을 때(타겟과 10px 안으로 붙은 병사가 8명 이상) 멈춘다. 외곽 원이 닿았다고 멈추면
                     // 횡대처럼 넓은 대형은 원만 닿고 병사끼리는 100px 넘게 떨어진 채 서로 못 치는 교착이 생긴다.
@@ -540,7 +541,7 @@ mod tests {
             w.spawn(2); w.roam = false;
             w.set_faction(0, 0); w.set_faction(1, 1);
             w.set_default_range(1, 500.0);            // 부대 타겟 범위 500: 벽 너머의 적도 보임
-            w.use_flow = flow;
+            w.use_path = flow;
             let (x, y) = (w.units[0].dx, w.units[0].dy);
             // B 를 벽 건너편 같은 높이에 둔다. 벽에는 아래쪽(y+450)에만 틈
             let (bx, by) = (w.units[1].dx, w.units[1].dy);

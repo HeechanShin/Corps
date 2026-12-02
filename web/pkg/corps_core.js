@@ -99,7 +99,7 @@ export class Core {
         wasm.core_set_attack(this.__wbg_ptr, v);
     }
     /**
-     * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+     * A* 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
      * 부대 사이 국소 회피 on/off (기본 켜짐)
      * 두 군단(0=왼쪽·진영0, 1=오른쪽·진영1)을 마주 보게 배치 (각 1만 명)
      * @param {number} separation
@@ -262,8 +262,8 @@ export class Core {
     /**
      * @param {boolean} v
      */
-    set_use_flow(v) {
-        wasm.core_set_use_flow(this.__wbg_ptr, v);
+    set_use_path(v) {
+        wasm.core_set_use_path(this.__wbg_ptr, v);
     }
     /**
      * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
@@ -367,11 +367,11 @@ export class Core {
         return v1;
     }
     /**
-     * 지금까지 계산한 흐름장 수
+     * 지금까지 실행한 A* 횟수
      * @returns {number}
      */
-    flows_computed() {
-        const ret = wasm.core_flows_computed(this.__wbg_ptr);
+    paths_computed() {
+        const ret = wasm.core_paths_computed(this.__wbg_ptr);
         return ret;
     }
     /**
@@ -926,8 +926,8 @@ export class Core {
     /**
      * @returns {boolean}
      */
-    use_flow() {
-        const ret = wasm.core_use_flow(this.__wbg_ptr);
+    use_path() {
+        const ret = wasm.core_use_path(this.__wbg_ptr);
         return ret !== 0;
     }
     /**
