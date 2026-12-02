@@ -8,7 +8,13 @@ export class Core {
   hp_summary(): Float32Array;
   order_move(ui: number, x: number, y: number): void;
   set_attack(v: boolean): void;
+  unit_alive(ui: number): number;
   unit_count(): number;
+  alive_count(): number;
+  /**
+   * 공격 명령: 목적지로 이동하다 적을 만나면 교전(병사 전원 동원), 적이 없어지면 다시 이동
+   */
+  attack_move(ui: number, x: number, y: number): void;
   follow_step(dt: number): void;
   set_faction(ui: number, f: number): void;
   /**
@@ -20,6 +26,7 @@ export class Core {
    * 지금까지 입힌 피해 합계
    */
   damage_total(): number;
+  deaths_total(): number;
   /**
    * 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
    */
@@ -34,6 +41,11 @@ export class Core {
    */
   attacks_total(): number;
   auto_approach(): boolean;
+  set_cmd_leash(v: number): void;
+  /**
+   * 공격 명령 중인 부대의 병사가 타겟을 찾는 범위 / 슬롯에서 벗어날 수 있는 최대 거리
+   */
+  set_cmd_range(v: number): void;
   set_targeting(v: boolean): void;
   soldier_count(): number;
   /**
@@ -57,6 +69,7 @@ export class Core {
    * 접근 시 걷는 대신 달려감 (기본 꺼짐)
    */
   set_soldier_run(v: boolean): void;
+  unit_attack_cmd(ui: number): boolean;
   color_by_faction(): boolean;
   formation_radius(k: number): number;
   set_attack_range(v: number): void;
@@ -78,6 +91,10 @@ export class Core {
    * 타겟 해제 범위 배수 (≤0 이면 유지 안 함), 갈아타기 여유 (범위 대비 비율)
    */
   set_target_release(v: number): void;
+  /**
+   * 부대에서 지금까지 한 번이라도 공격에 성공한 병사 수
+   */
+  attack_participants(ui: number): number;
   /**
    * 전 병사의 공격속도(공격 간격, 초)
    */
@@ -102,6 +119,7 @@ export class Core {
    * LOD 덩어리 (level 1=부대, 2=천부장 그룹): 6개씩 [x,y,r,부대수,색,선택]
    */
   blobs(level: number, selected: number): Float32Array;
+  death(): boolean;
   noise(): number;
   reset(): void;
   spawn(count: number): void;
@@ -131,6 +149,10 @@ export class Core {
   set_roam(v: boolean): void;
   sim_time(): number;
   pick_unit(wx: number, wy: number, zoom: number): number;
+  /**
+   * 사망 처리 on/off (체력 0 이면 전투에서 빠지고 사라짐). 기본 켜짐
+   */
+  set_death(v: boolean): void;
   set_noise(v: number): void;
   set_range(level: number, idx: number, r: number): void;
   /**
@@ -163,8 +185,11 @@ export interface InitOutput {
   readonly memory: WebAssembly.Memory;
   readonly __wbg_core_free: (a: number, b: number) => void;
   readonly __wbg_raster_free: (a: number, b: number) => void;
+  readonly core_alive_count: (a: number) => number;
   readonly core_apply_formation: (a: number, b: number, c: number) => void;
   readonly core_attack: (a: number) => number;
+  readonly core_attack_move: (a: number, b: number, c: number, d: number) => void;
+  readonly core_attack_participants: (a: number, b: number) => number;
   readonly core_attacks_total: (a: number) => number;
   readonly core_auto_approach: (a: number) => number;
   readonly core_blobs: (a: number, b: number, c: number) => [number, number];
@@ -173,6 +198,8 @@ export interface InitOutput {
   readonly core_color_by_faction: (a: number) => number;
   readonly core_contacts: (a: number) => bigint;
   readonly core_damage_total: (a: number) => number;
+  readonly core_death: (a: number) => number;
+  readonly core_deaths_total: (a: number) => number;
   readonly core_debug_groups: (a: number, b: number) => [number, number];
   readonly core_follow_step: (a: number, b: number) => void;
   readonly core_formation_count: (a: number) => number;
@@ -195,8 +222,11 @@ export interface InitOutput {
   readonly core_set_attack_interval: (a: number, b: number) => void;
   readonly core_set_attack_range: (a: number, b: number) => void;
   readonly core_set_auto_approach: (a: number, b: number) => void;
+  readonly core_set_cmd_leash: (a: number, b: number) => void;
+  readonly core_set_cmd_range: (a: number, b: number) => void;
   readonly core_set_cohesion: (a: number, b: number) => void;
   readonly core_set_color_by_faction: (a: number, b: number) => void;
+  readonly core_set_death: (a: number, b: number) => void;
   readonly core_set_default_range: (a: number, b: number, c: number) => void;
   readonly core_set_default_stats: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_faction: (a: number, b: number, c: number) => void;
@@ -229,6 +259,8 @@ export interface InitOutput {
   readonly core_target_of: (a: number, b: number, c: number) => number;
   readonly core_tx_ptr: (a: number) => number;
   readonly core_ty_ptr: (a: number) => number;
+  readonly core_unit_alive: (a: number, b: number) => number;
+  readonly core_unit_attack_cmd: (a: number, b: number) => number;
   readonly core_unit_count: (a: number) => number;
   readonly core_unit_info: (a: number, b: number) => [number, number];
   readonly core_unit_size: (a: number) => number;

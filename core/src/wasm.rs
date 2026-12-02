@@ -82,6 +82,25 @@ impl Core {
     /// 접근 시 걷는 대신 달려감 (기본 꺼짐)
     pub fn set_soldier_run(&mut self, v: bool) { self.w.soldier_run = v; }
     pub fn soldier_run(&self) -> bool { self.w.soldier_run }
+    // ----- 공격 명령(어택땅)과 사망 -----
+    /// 공격 명령: 목적지로 이동하다 적을 만나면 교전(병사 전원 동원), 적이 없어지면 다시 이동
+    pub fn attack_move(&mut self, ui: usize, x: f32, y: f32) { self.w.attack_move(ui, x, y); }
+    pub fn unit_attack_cmd(&self, ui: usize) -> bool { self.w.units.get(ui).map_or(false, |u| u.attack_cmd) }
+    /// 공격 명령 중인 부대의 병사가 타겟을 찾는 범위 / 슬롯에서 벗어날 수 있는 최대 거리
+    pub fn set_cmd_range(&mut self, v: f32) { self.w.cmd_range = v; }
+    pub fn set_cmd_leash(&mut self, v: f32) { self.w.cmd_leash = v; }
+    /// 사망 처리 on/off (체력 0 이면 전투에서 빠지고 사라짐). 기본 켜짐
+    pub fn set_death(&mut self, v: bool) { self.w.death = v; }
+    pub fn death(&self) -> bool { self.w.death }
+    pub fn alive_count(&self) -> usize { self.w.alive_count() }
+    pub fn unit_alive(&self, ui: usize) -> u32 { self.w.unit_alive.get(ui).copied().unwrap_or(0) }
+    pub fn deaths_total(&self) -> f64 { self.w.stat_deaths as f64 }
+    /// 부대에서 지금까지 한 번이라도 공격에 성공한 병사 수
+    pub fn attack_participants(&self, ui: usize) -> u32 {
+        if ui >= self.w.units.len() { return 0; }
+        let f = self.w.units[ui].first;
+        (f..f + crate::formation::UNIT_SIZE).filter(|&i| self.w.atk_done[i] > 0).count() as u32
+    }
     pub fn set_attack(&mut self, v: bool) { self.w.attack = v; }
     pub fn attack(&self) -> bool { self.w.attack }
     pub fn set_attack_range(&mut self, v: f32) { self.w.attack_range = v; }

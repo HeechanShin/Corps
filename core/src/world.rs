@@ -60,6 +60,8 @@ pub struct Unit {
     pub form: usize,
     /// 진영 (병사 충돌은 서로 다른 진영 사이에서만). 기본: 만부장 단위로 번갈아 (군단 = 진영)
     pub faction: u8,
+    /// 공격 명령(어택땅) 중: 목적지로 이동하다 적을 만나면 교전하고, 이 부대의 병사는 전원 교전에 동원된다
+    pub attack_cmd: bool,
     /// 수동 이동 명령의 목적지 (has_goal 일 때 유효). 부대는 MARCH_SPEED 로 이 지점을 향해 행군
     pub gx: f32,
     pub gy: f32,
@@ -145,6 +147,15 @@ pub struct World {
     pub default_attack: f32,
     /// 지금까지 입힌 피해 합계
     pub stat_damage: f64,
+    /// 사망 처리: 체력이 0 이 되면 전투에서 빠지고 화면에서 사라진다 (끄면 체력 0 이어도 계속 싸움). 기본 켜짐
+    pub death: bool,
+    /// 부대별 생존 병사 수 / 누적 사망 / 병사별 공격 성공 횟수
+    pub unit_alive: Vec<u32>,
+    pub stat_deaths: u64,
+    pub atk_done: Vec<u32>,
+    /// 공격 명령 중인 부대의 병사: 타겟을 찾는 범위(병사 원 간격)와 슬롯에서 벗어날 수 있는 최대 거리
+    pub cmd_range: f32,
+    pub cmd_leash: f32,
     /// 공격(떨림 연출) on/off, 접촉 거리(병사 원 사이 간격), 공격 간격(초)
     /// 표시: 진영별로 색을 구분 (기본은 천부장 그룹별 색)
     pub color_by_faction: bool,
@@ -230,6 +241,12 @@ impl World {
             default_hp: 10.0,
             default_attack: 1.0,
             stat_damage: 0.0,
+            death: true,
+            unit_alive: Vec::new(),
+            stat_deaths: 0,
+            atk_done: Vec::with_capacity(CAP_SOLDIERS),
+            cmd_range: 60.0,
+            cmd_leash: 60.0,
             color_by_faction: false,
             attack: true,
             attack_range: 2.0,
@@ -264,8 +281,14 @@ impl World {
 
     pub fn soldier_count(&self) -> usize { self.sx.len() }
 
+    /// 전투에 참여 중인가 (사망 처리가 꺼져 있으면 체력 0 이어도 살아 있음)
+    #[inline] pub fn alive(&self, i: usize) -> bool { !self.death || self.hp[i] > 0.0 }
+    /// 생존 병사 수
+    pub fn alive_count(&self) -> usize { self.unit_alive.iter().map(|v| *v as usize).sum() }
+
     pub fn reset(&mut self) {
         self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear(); self.ph.clear();
+        self.unit_alive.clear(); self.atk_done.clear();
         self.apx.clear(); self.apy.clear(); self.hp.clear(); self.hp_max.clear(); self.atk_power.clear(); self.atk_int.clear();
         self.atk_cd.clear(); self.shk_t.clear(); self.shk_x.clear(); self.shk_y.clear(); self.swg_t.clear(); self.swg_a.clear(); self.ox.clear(); self.oy.clear();
         self.soldier_range.clear(); self.unit_range.clear(); self.g1_range.clear(); self.g2_range.clear();
@@ -286,13 +309,14 @@ impl World {
             self.ph.push(ph);
             self.soldier_range.push(self.default_range[0]);
             let cd = self.rng.f32() * self.attack_interval;
-            self.apx.push(0.0); self.apy.push(0.0);
+            self.apx.push(0.0); self.apy.push(0.0); self.atk_done.push(0);
             self.hp.push(self.default_hp); self.hp_max.push(self.default_hp); self.atk_power.push(self.default_attack); self.atk_int.push(self.attack_interval);
             self.atk_cd.push(cd); self.shk_t.push(f32::INFINITY); self.shk_x.push(0.0); self.shk_y.push(0.0); self.swg_t.push(f32::INFINITY); self.swg_a.push(0.0); self.ox.push(0.0); self.oy.push(0.0);
         }
         self.unit_range.push(self.default_range[1]);
+        self.unit_alive.push(UNIT_SIZE as u32);
         self.units.push(Unit {
-            first, cx, cy, dx: cx, dy: cy, face: 0.0, form, faction: ((units_len / G2) % 2) as u8, gx: cx, gy: cy, has_goal: false, detached: false, gprev: f32::MAX, gstuck: 0.0,
+            first, cx, cy, dx: cx, dy: cy, face: 0.0, form, faction: ((units_len / G2) % 2) as u8, attack_cmd: false, gx: cx, gy: cy, has_goal: false, detached: false, gprev: f32::MAX, gstuck: 0.0,
             has_wo: false, sm: 1.0, stm: 1.0, snt: 0.0, wo: [0.0; 2], wt: 0.0, rt: 0.0, lx: cx, ly: cy,
         });
         self.units.len() - 1
@@ -355,6 +379,15 @@ impl World {
         self.apply_formation(ui, form, if far { a } else { face });
     }
 
+    /// 공격 명령 (스타크래프트의 어택땅): 목적지로 이동하되, 도중에 적 부대를 만나면 멈춰서 교전하고
+    /// (이 부대의 병사는 전원 교전에 동원), 적이 없어지면 다시 목적지로 이동한다. 도착하고 적도 없으면 명령이 끝난다.
+    /// 자동 전투는 접촉한 앞줄만 싸우지만, 공격 명령 중인 부대는 모든 병사가 타겟을 찾아 다가가 싸운다.
+    pub fn attack_move(&mut self, ui: usize, x: f32, y: f32) {
+        if ui >= self.units.len() { return; }
+        self.order_move(ui, x, y);
+        self.units[ui].attack_cmd = true;
+    }
+
     /// 목적지 (명령이 없으면 현재 앵커)
     pub fn goal(&self, ui: usize) -> (f32, f32) {
         let u = &self.units[ui];
@@ -364,9 +397,29 @@ impl World {
     /// 수동 이동 명령을 받은 부대를 한 걸음 행군시킨다 (자유 이동 중에는 wander 가 이동을 맡음).
     /// 다른 부대에 막혀 1초 넘게 진전이 없으면 목적지를 포기하고 멈춘다 (충돌과 계속 싸우지 않도록).
     fn march(&mut self, dt: f32) {
-        for i in 0..self.units.len() {
+        let nu = self.units.len();
+        for i in 0..nu {
+            if self.unit_alive[i] == 0 { let u = &mut self.units[i]; u.has_goal = false; u.attack_cmd = false; continue; }   // 전멸
+            // 공격 명령(어택땅) 중 적 부대를 만났으면 행군을 멈추고 교전한다: 타겟 부대 쪽으로 걸어 붙고(앞줄이 맞닿으면 멈춤),
+            // 이 부대의 병사는 전원 동원된다 (target.rs: 타겟 범위·슬롯 이탈 한계 확대). 적이 없어지면 다시 목적지로 행군.
+            let engaged = self.units[i].attack_cmd && self.targets.unit.get(i).map_or(false, |t| *t >= 0);
+            if engaged {
+                self.units[i].gstuck = 0.0;
+                let t = self.targets.unit[i] as usize;
+                if self.collider.h[0].len() == nu && t < nu {
+                    let (he, ht) = (self.collider.h[0][i], self.collider.h[0][t]);
+                    let g = crate::target::gap(he, ht);
+                    let (dx, dy) = (ht.0 - he.0, ht.1 - he.1);
+                    let d = dx.hypot(dy);
+                    if he.2 >= 0.0 && ht.2 >= 0.0 && g > 0.0 && d > 1e-3 {
+                        let step = (SPEED_UNIT * dt).min(g);
+                        self.shift_units(i, i + 1, dx / d * step, dy / d * step, false);
+                    }
+                }
+                continue;
+            }
             let u = &mut self.units[i];
-            if !u.has_goal { continue; }
+            if !u.has_goal { u.attack_cmd = false; continue; }   // 도착했고 교전할 적도 없으면 공격 명령 종료 (자동 전투로 복귀)
             let (dx, dy) = (u.gx - u.dx, u.gy - u.dy);
             let d = dx.hypot(dy);
             if d < 0.5 { u.has_goal = false; continue; }
@@ -415,22 +468,24 @@ impl World {
             let b = (a + l.size).min(n);
             if l.size == 1 {
                 let u = &self.units[a];
-                gs.push(Group { a, b, x: u.cx, y: u.cy, r: l.fixed });
+                let dead = self.unit_alive[a] == 0;          // 전멸한 부대는 충돌·응집에서 제외 (r<0)
+                gs.push(Group { a, b, x: u.cx, y: u.cy, r: if dead { -1.0 } else { l.fixed } });
                 a = b;
                 continue;
             }
             let mut children: Vec<[f32; 2]> = Vec::with_capacity(G1);
             if l.size == G1 {
-                for u in &self.units[a..b] { children.push([u.cx, u.cy]); }
+                for (k, u) in self.units[a..b].iter().enumerate() { if self.unit_alive[a + k] > 0 { children.push([u.cx, u.cy]); } }
             } else {
                 let mut t = a;
                 while t < b {
                     let tb = (t + G1).min(b);
-                    let pts: Vec<[f32; 2]> = self.units[t..tb].iter().map(|u| [u.cx, u.cy]).collect();
-                    children.push(center(&pts));
+                    let pts: Vec<[f32; 2]> = (t..tb).filter(|&k| self.unit_alive[k] > 0).map(|k| [self.units[k].cx, self.units[k].cy]).collect();
+                    if !pts.is_empty() { children.push(center(&pts)); }
                     t = tb;
                 }
             }
+            if children.is_empty() { gs.push(Group { a, b, x: 0.0, y: 0.0, r: -1.0 }); a = b; continue; }   // 전멸한 그룹
             let c = center(&children);
             gs.push(Group { a, b, x: c[0], y: c[1], r: (std_dev(&children, c) * l.std).max(20.0) });
             a = b;
@@ -470,6 +525,7 @@ impl World {
         let g2 = self.build_groups(2);
         for g in &g1 {
             for i in g.a..g.b {
+                if g.r < 0.0 || self.unit_alive[i] == 0 { continue; }
                 let u = &self.units[i];
                 if u.detached { continue; }   // 직접 명령한 부대는 지휘관 쪽으로 끌어당기지 않음
                 let (dx, dy) = (g.x - u.cx, g.y - u.cy);
@@ -482,6 +538,7 @@ impl World {
         }
         for g in &g1 {
             let p = g2[g.a / G2];
+            if g.r < 0.0 || p.r < 0.0 { continue; }
             let (dx, dy) = (p.x - g.x, p.y - g.y);
             let d = dx.hypot(dy);
             if d > G1_LEASH {
@@ -504,6 +561,7 @@ impl World {
                     for i in 0..block.len() {
                         for j in i + 1..block.len() {
                             let (ga, gb) = (block[i], block[j]);
+                            if ga.r < 0.0 || gb.r < 0.0 { continue; }   // 전멸한 부대/그룹은 충돌하지 않음
                             let (mut dx, mut dy) = (gb.x - ga.x, gb.y - ga.y);
                             let mut d = dx.hypot(dy);
                             let pen = ga.r + gb.r - d - l.allow * ga.r.min(gb.r);
@@ -535,6 +593,7 @@ impl World {
         for k in 0..g2.len() {
             if self.st2.len() <= k { self.st2.push(St2::default()); }
             let g = g2[k];
+            if g.r < 0.0 { continue; }
             let mut s = self.st2[k];
             s.t -= dt;
             if s.t <= 0.0 || (s.wx - g.x).hypot(s.wy - g.y) < 60.0 {
@@ -554,6 +613,7 @@ impl World {
             if self.st1.len() <= k { self.st1.push(St1::default()); }
             let g = g1[k];
             let p = g2[g.a / G2];
+            if g.r < 0.0 || p.r < 0.0 { continue; }
             let mut s = self.st1[k];
             s.t -= dt;
             if s.t <= 0.0 {
@@ -569,7 +629,9 @@ impl World {
             g1[k].x += vx; g1[k].y += vy;
         }
         for g in &g1 {
+            if g.r < 0.0 { continue; }
             for i in g.a..g.b {
+                if self.unit_alive[i] == 0 { continue; }
                 self.units[i].detached = false;   // 자유 이동에 들어가면 다시 지휘관 휘하로 합류
                 if !self.units[i].has_wo {
                     let wo = self.rand_ofs(OFS_UNIT);
@@ -618,7 +680,9 @@ impl World {
         let table = &self.table[..];
         let (sx, sy, tx, ty, sph, ph) = (&mut self.sx[..n], &mut self.sy[..n], &self.tx[..n], &self.ty[..n], &self.sph[..n], &self.ph[..n]);
         let (apx, apy) = (&self.apx[..n], &self.apy[..n]);   // 접근 오프셋: 슬롯 + 오프셋을 쫓는다 (오프셋 0 이면 슬롯)
+        let (hp, dead_on) = (&self.hp[..n], self.death);
         for i in 0..n {
+            if dead_on && hp[i] <= 0.0 { continue; }   // 죽은 병사는 움직이지 않음
             let (ddx, ddy) = (tx[i] + apx[i] - sx[i], ty[i] + apy[i] - sy[i]);
             let d2 = ddx * ddx + ddy * ddy;
             if d2 < 0.0004 { continue; }

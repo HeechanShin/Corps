@@ -41,10 +41,12 @@ pub fn gap(a: H, b: H) -> f32 { (a.0 - b.0).hypot(a.1 - b.1) - a.2 - b.2 }
 fn nearest_node(c: &SoldierCollider, stack: &mut Vec<(usize, usize)>, lvl: usize, e: usize, range: f32) -> Option<(usize, f32)> {
     let f = c.fac[lvl][e]?; // 섞인 그룹은 진영이 없음
     let me = c.h[lvl][e];
+    if me.2 < 0.0 { return None; }   // 전멸한 개체는 타겟을 갖지 않음
     let mut best: Option<(f32, usize)> = None;
     stack.clear();
     stack.extend((0..c.h[2].len()).map(|k| (2usize, k)));
     while let Some((lv, k)) = stack.pop() {
+        if c.h[lv][k].2 < 0.0 { continue; }   // 전멸한 노드는 후보가 아님
         match c.fac[lv][k] {
             Some(g) if g == f => continue,           // 전부 아군
             None if lv == lvl => continue,           // 대상 위계에서 섞인 그룹은 후보가 아님
@@ -64,7 +66,7 @@ fn nearest_node(c: &SoldierCollider, stack: &mut Vec<(usize, usize)>, lvl: usize
 
 /// 타겟 유지 판정: 같은 위계의 적(진영이 하나로 통일된 그룹)이고 외곽 원 간격이 limit 이내인가
 fn retain_ok(c: &SoldierCollider, lvl: usize, e: usize, p: usize, limit: f32) -> bool {
-    if p >= c.h[lvl].len() || p == e { return false; }
+    if p >= c.h[lvl].len() || p == e || c.h[lvl][e].2 < 0.0 || c.h[lvl][p].2 < 0.0 { return false; }
     match (c.fac[lvl][e], c.fac[lvl][p]) { (Some(f), Some(g)) if f != g => gap(c.h[lvl][e], c.h[lvl][p]) <= limit, _ => false }
 }
 
@@ -140,7 +142,10 @@ impl World {
         t.soldier.resize(n, -1);
         t.best.clear(); t.best.resize(n, f32::INFINITY);
         t.soldier_checks = 0;
-        let rmax = self.soldier_range_max;
+        let any_cmd = self.units.iter().any(|u| u.attack_cmd);
+        let rmax = if any_cmd { self.soldier_range_max.max(self.cmd_range) } else { self.soldier_range_max };
+        // 병사의 실제 타겟 범위: 공격 명령 중인 부대의 병사는 cmd_range 로 넓어진다 (전원 교전)
+        let eff = |w: &World, a: usize| if w.units[a / UNIT_SIZE].attack_cmd { w.soldier_range[a].max(w.cmd_range) } else { w.soldier_range[a] };
         let mut pairs = std::mem::take(&mut t.pairs);
         pairs.clear();
         c.enemy_pairs(rmax, &mut pairs);
@@ -152,8 +157,8 @@ impl World {
             let (mut na, mut nb) = (0, 0);
             for s in 0..UNIT_SIZE {
                 let (a, b) = (i * UNIT_SIZE + s, j * UNIT_SIZE + s);
-                if (self.sx[a] - hj.0).hypot(self.sy[a] - hj.1) < hj.2 + rmax + SOLDIER_R { la[na] = a as u32; na += 1; }
-                if (self.sx[b] - hi.0).hypot(self.sy[b] - hi.1) < hi.2 + rmax + SOLDIER_R { lb[nb] = b as u32; nb += 1; }
+                if self.alive(a) && (self.sx[a] - hj.0).hypot(self.sy[a] - hj.1) < hj.2 + rmax + SOLDIER_R { la[na] = a as u32; na += 1; }
+                if self.alive(b) && (self.sx[b] - hi.0).hypot(self.sy[b] - hi.1) < hi.2 + rmax + SOLDIER_R { lb[nb] = b as u32; nb += 1; }
             }
             t.soldier_checks += 2 * UNIT_SIZE as u64;
             for p in 0..na {
@@ -165,8 +170,8 @@ impl World {
                     let d2 = dx * dx + dy * dy;
                     if d2 > reach2 { continue; }
                     let g = d2.sqrt() - 2.0 * SOLDIER_R;       // 병사 원 사이 간격
-                    if g <= self.soldier_range[a] && (d2 < t.best[a] || (d2 == t.best[a] && (b as i32) < t.soldier[a])) { t.best[a] = d2; t.soldier[a] = b as i32; }
-                    if g <= self.soldier_range[b] && (d2 < t.best[b] || (d2 == t.best[b] && (a as i32) < t.soldier[b])) { t.best[b] = d2; t.soldier[b] = a as i32; }
+                    if g <= eff(self, a) && (d2 < t.best[a] || (d2 == t.best[a] && (b as i32) < t.soldier[a])) { t.best[a] = d2; t.soldier[a] = b as i32; }
+                    if g <= eff(self, b) && (d2 < t.best[b] || (d2 == t.best[b] && (a as i32) < t.soldier[b])) { t.best[b] = d2; t.soldier[b] = a as i32; }
                 }
             }
         }
@@ -178,14 +183,17 @@ impl World {
                 if p < 0 || p as usize >= n || p == t.soldier[a] { continue; }
                 let b = p as usize;
                 if self.units[a / UNIT_SIZE].faction == self.units[b / UNIT_SIZE].faction { continue; }
+                if !self.alive(a) || !self.alive(b) { continue; }   // 죽은 병사는 타겟이 되지도, 유지되지도 않음
                 let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
                 let g = (dx * dx + dy * dy).sqrt() - 2.0 * SOLDIER_R;
-                if g > self.soldier_range[a] * rel { continue; }
+                let ra = eff(self, a);
+                if g > ra * rel { continue; }
                 let new = t.soldier[a];
-                if new >= 0 && t.best[a].sqrt() - 2.0 * SOLDIER_R + margin * self.soldier_range[a] < g { continue; }
+                if new >= 0 && t.best[a].sqrt() - 2.0 * SOLDIER_R + margin * ra < g { continue; }
                 t.soldier[a] = p;
             }
         }
+        if self.death { for a in 0..n { if self.hp[a] <= 0.0 { t.soldier[a] = -1; } } }   // 죽은 병사는 타겟을 갖지 않음
         t.pairs = pairs;
         self.collider = c;
         self.targets = t;
@@ -206,11 +214,12 @@ impl World {
                 if t < 0 || t as usize >= self.collider.h[lvl].len() { continue; }
                 let t = t as usize;
                 let h = &self.collider.h;
+                if h[lvl][e].2 < 0.0 || h[lvl][t].2 < 0.0 { continue; }
                 // 앞줄 간격: 하위 단위 쌍 중 가장 가까운 간격 (부대는 자기 원 간격)
                 let g = if lvl == 0 { gap(h[0][e], h[0][t]) } else {
                     let (ch, n) = (&h[lvl - 1], h[lvl - 1].len());
                     let mut best = f32::INFINITY;
-                    for a in e * 10..((e + 1) * 10).min(n) { for b in t * 10..((t + 1) * 10).min(n) { best = best.min(gap(ch[a], ch[b])); } }
+                    for a in e * 10..((e + 1) * 10).min(n) { for b in t * 10..((t + 1) * 10).min(n) { if ch[a].2 >= 0.0 && ch[b].2 >= 0.0 { best = best.min(gap(ch[a], ch[b])); } } }
                     best
                 };
                 let (he, ht) = (h[lvl][e], h[lvl][t]);
@@ -232,16 +241,22 @@ impl World {
         if self.targets.soldier.len() != n || self.apx.len() != n { return; }
         let step = (if self.soldier_run { SOLDIER_RUN_SPEED } else { SOLDIER_WALK_SPEED }) * dt;
         for a in 0..n {
+            if !self.alive(a) { continue; }
             let (mut ox, mut oy) = (self.apx[a], self.apy[a]);
-            let t = self.targets.soldier[a];
+            let mut t = self.targets.soldier[a];
+            if t >= 0 && !self.alive(t as usize) { t = -1; }   // 타겟이 이미 죽었으면 없는 것으로
+            let leash = if self.units[a / UNIT_SIZE].attack_cmd { self.cmd_leash } else { SOLDIER_LEASH };
             if t >= 0 {
                 let b = t as usize;
                 let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
                 let d = dx.hypot(dy);
-                if d - 2.0 * SOLDIER_R > 0.0 && d > 1e-4 {                      // 아직 안 맞닿았으면 타겟 쪽으로
+                let len = ox.hypot(oy);
+                if len > leash {                                                // 한계를 넘은 오프셋(공격 명령이 끝난 직후 등)은 한계까지 부드럽게 줄임
+                    let k = (step / len).min(1.0); ox -= ox * k; oy -= oy * k;
+                } else if d - 2.0 * SOLDIER_R > 0.0 && d > 1e-4 {              // 아직 안 맞닿았으면 타겟 쪽으로
                     ox += dx / d * step; oy += dy / d * step;
                     let len = ox.hypot(oy);
-                    if len > SOLDIER_LEASH { ox *= SOLDIER_LEASH / len; oy *= SOLDIER_LEASH / len; }
+                    if len > leash { ox *= leash / len; oy *= leash / len; }
                 }
             } else {
                 let len = ox.hypot(oy);
@@ -491,6 +506,7 @@ mod tests {
             let g0 = gap(w.collider.h[2][0], w.collider.h[2][1]);
             w.shift_units(100, 200, 300.0 - g0, 0.0, true);   // 만부장 원 간격 300 (기본 범위 500 안)
             w.auto_approach = auto;
+            w.attack = false;          // 이 테스트는 접근만 본다 (공격으로 병사가 죽어 접촉이 사라지지 않게)
             w
         };
         let gap2 = |w: &World| gap(w.collider.h[2][0], w.collider.h[2][1]);

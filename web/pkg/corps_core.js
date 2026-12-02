@@ -99,11 +99,35 @@ export class Core {
         wasm.core_set_attack(this.__wbg_ptr, v);
     }
     /**
+     * @param {number} ui
+     * @returns {number}
+     */
+    unit_alive(ui) {
+        const ret = wasm.core_unit_alive(this.__wbg_ptr, ui);
+        return ret >>> 0;
+    }
+    /**
      * @returns {number}
      */
     unit_count() {
         const ret = wasm.core_unit_count(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    alive_count() {
+        const ret = wasm.core_alive_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * 공격 명령: 목적지로 이동하다 적을 만나면 교전(병사 전원 동원), 적이 없어지면 다시 이동
+     * @param {number} ui
+     * @param {number} x
+     * @param {number} y
+     */
+    attack_move(ui, x, y) {
+        wasm.core_attack_move(this.__wbg_ptr, ui, x, y);
     }
     /**
      * @param {number} dt
@@ -141,6 +165,13 @@ export class Core {
      */
     damage_total() {
         const ret = wasm.core_damage_total(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    deaths_total() {
+        const ret = wasm.core_deaths_total(this.__wbg_ptr);
         return ret;
     }
     /**
@@ -185,6 +216,19 @@ export class Core {
     auto_approach() {
         const ret = wasm.core_auto_approach(this.__wbg_ptr);
         return ret !== 0;
+    }
+    /**
+     * @param {number} v
+     */
+    set_cmd_leash(v) {
+        wasm.core_set_cmd_leash(this.__wbg_ptr, v);
+    }
+    /**
+     * 공격 명령 중인 부대의 병사가 타겟을 찾는 범위 / 슬롯에서 벗어날 수 있는 최대 거리
+     * @param {number} v
+     */
+    set_cmd_range(v) {
+        wasm.core_set_cmd_range(this.__wbg_ptr, v);
     }
     /**
      * @param {boolean} v
@@ -275,6 +319,14 @@ export class Core {
         wasm.core_set_soldier_run(this.__wbg_ptr, v);
     }
     /**
+     * @param {number} ui
+     * @returns {boolean}
+     */
+    unit_attack_cmd(ui) {
+        const ret = wasm.core_unit_attack_cmd(this.__wbg_ptr, ui);
+        return ret !== 0;
+    }
+    /**
      * @returns {boolean}
      */
     color_by_faction() {
@@ -362,6 +414,15 @@ export class Core {
         wasm.core_set_target_release(this.__wbg_ptr, v);
     }
     /**
+     * 부대에서 지금까지 한 번이라도 공격에 성공한 병사 수
+     * @param {number} ui
+     * @returns {number}
+     */
+    attack_participants(ui) {
+        const ret = wasm.core_attack_participants(this.__wbg_ptr, ui);
+        return ret >>> 0;
+    }
+    /**
      * 전 병사의 공격속도(공격 간격, 초)
      * @param {number} v
      */
@@ -423,6 +484,13 @@ export class Core {
         var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
+    }
+    /**
+     * @returns {boolean}
+     */
+    death() {
+        const ret = wasm.core_death(this.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * @returns {number}
@@ -571,6 +639,13 @@ export class Core {
     pick_unit(wx, wy, zoom) {
         const ret = wasm.core_pick_unit(this.__wbg_ptr, wx, wy, zoom);
         return ret;
+    }
+    /**
+     * 사망 처리 on/off (체력 0 이면 전투에서 빠지고 사라짐). 기본 켜짐
+     * @param {boolean} v
+     */
+    set_death(v) {
+        wasm.core_set_death(this.__wbg_ptr, v);
     }
     /**
      * @param {number} v

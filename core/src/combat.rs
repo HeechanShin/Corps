@@ -1,5 +1,5 @@
 //! 공격 (병사 단위). 능력치(체력·공격력·공격속도)는 병사별 f32 배열이고, 공격이 맞으면 피해가 체력에서 빠진다.
-//! 체력이 0 이 되어도 아직 죽지는 않는다 (사망 처리는 다음 단계).
+//! 체력이 0 이 되면 사망(`death` 플래그, 기본 켜짐): 전투에서 빠지고(타겟·공격·충돌·부대 원에서 제외) 화면에서 사라진다.
 //! 타겟(`targets.soldier`)이 접촉 거리(`attack_range`, 병사 원 사이 간격) 안이면 `attack_interval` 마다 공격한다.
 //!   - 공격한 병사: 막대 하나가 나와 타겟 쪽으로 휘두르고 사라진다 (공격 모션)
 //!   - 맞은 병사:   맞은 반대 방향(공격자로부터 멀어지는 쪽)으로 살짝 떨림 (피격 모션)
@@ -28,9 +28,11 @@ impl World {
         for a in 0..n {
             self.atk_cd[a] = (self.atk_cd[a] - dt).max(-1.0);
             if self.atk_cd[a] > 0.0 { continue; }
+            if !self.alive(a) { continue; }
             let t = self.targets.soldier[a];
             if t < 0 { continue; }
             let b = t as usize;
+            if !self.alive(b) { continue; }                      // 타겟이 이미 죽었으면 (다음 타겟 갱신 전까지) 공격하지 않음
             let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
             let d = dx.hypot(dy);
             if d < 1e-4 || d - 2.0 * SOLDIER_R > self.attack_range { continue; }
@@ -40,9 +42,17 @@ impl World {
             self.shk_t[b] = 0.0; self.shk_x[b] = ux * AMP_HIT; self.shk_y[b] = uy * AMP_HIT;        // 피격: 맞은 반대(공격자에서 멀어지는) 방향으로 떨림
             self.stat_attacks += 1;
             // 피해: 공격자의 공격력만큼 체력이 줄어든다 (0 아래로는 내려가지 않음)
-            let dealt = self.atk_power[a].min(self.hp[b]);
-            self.hp[b] = (self.hp[b] - self.atk_power[a]).max(0.0);
+            let before = self.hp[b];
+            let dealt = self.atk_power[a].min(before);
+            self.hp[b] = (before - self.atk_power[a]).max(0.0);
             self.stat_damage += dealt as f64;
+            self.atk_done[a] += 1;
+            if self.death && before > 0.0 && self.hp[b] <= 0.0 {            // 사망: 생존 수 감소, 진행 중인 모션·타겟 정리
+                self.unit_alive[b / crate::formation::UNIT_SIZE] -= 1;
+                self.stat_deaths += 1;
+                self.shk_t[b] = f32::INFINITY; self.swg_t[b] = f32::INFINITY; self.ox[b] = 0.0; self.oy[b] = 0.0;
+                self.targets.soldier[b] = -1;
+            }
         }
     }
 
@@ -230,7 +240,8 @@ mod tests {
         assert_eq!(w.hp[3], 10.0, "공격자는 맞지 않음 (b 는 a 를 타겟으로 잡지 못함)");
         assert!((w.stat_damage - n as f64).abs() < 1e-6);
         for _ in 0..(60 * 10) { w.update(1.0 / 60.0); }
-        assert_eq!(w.hp[100], 0.0, "체력은 0 아래로 내려가지 않음 (아직 죽지는 않음)");
+        assert_eq!(w.hp[100], 0.0, "체력은 0 아래로 내려가지 않음");
+        assert!(!w.alive(100) && w.unit_alive[1] == 99 && w.stat_deaths == 1, "체력 0 이면 사망");
         assert!((w.stat_damage - 10.0).abs() < 1e-6, "피해 합계는 실제로 깎인 체력만큼 ({})", w.stat_damage);
         assert_eq!(w.hp_summary()[2], 1.0);
     }
@@ -263,5 +274,106 @@ mod tests {
         for _ in 0..120 { off.update(1.0 / 60.0); }
         assert_eq!(off.stat_attacks, 0);
         assert!(off.ox[3] == 0.0 && off.ox[100] == 0.0);
+    }
+
+    // ---------- 사망 ----------
+
+    #[test]
+    fn dead_soldiers_leave_the_battle_and_are_never_targeted() {
+        let mut w = pair(1.0);
+        w.set_soldier_stats(3, 10.0, 10.0, 0.2);          // 공격자: 한 방에 죽임 (공격력 10)
+        // 다른 적 병사 c(101)를 b 보다 조금 멀리 둔다: b 가 죽으면 a 는 c 를 타겟으로 잡아야 함
+        w.sx[101] = 0.0; w.sy[101] = 6.0; w.tx[101] = 0.0; w.ty[101] = 6.0;
+        for _ in 0..90 { w.update(1.0 / 60.0); }
+        assert!(!w.alive(100) && w.hp[100] == 0.0, "공격력 10 한 방에 사망");
+        assert_eq!(w.unit_alive[1], 99);
+        assert_eq!(w.stat_deaths >= 1, true);
+        w.update_targets();
+        assert_ne!(w.target(0, 3), Some(100), "죽은 병사는 타겟이 되지 않음");
+        assert_eq!(w.target(0, 100), None, "죽은 병사는 타겟을 갖지 않음");
+        // 죽은 병사는 외곽 원 계산에서 빠진다: 부대 1 의 원은 생존 병사만으로 계산 (b 가 있던 자리를 포함하지 않음)
+        let before_hull_has_b = w.collider.h[0][1].2;
+        assert!(before_hull_has_b >= 0.0);
+        // 죽은 병사에게는 다시 피해가 들어가지 않는다
+        let dmg = w.stat_damage;
+        w.sx[3] = w.sx[100] - 1.8 - 0.5; w.sy[3] = w.sy[100];
+        for _ in 0..60 { w.update(1.0 / 60.0); }
+        assert!(w.hp[100] == 0.0 && w.stat_damage >= dmg, "죽은 병사는 타겟이 아니므로 추가 피해 합계는 다른 병사 몫");
+    }
+
+    #[test]
+    fn a_wiped_out_unit_has_no_circle_no_target_and_does_not_block() {
+        let mut w = World::new(1);
+        w.spawn(2); w.roam = false; w.soldier_collision = false;
+        w.set_faction(0, 0); w.set_faction(1, 1);
+        for i in 100..200 { w.hp[i] = 0.0; }
+        w.unit_alive[1] = 0;
+        w.update_targets();
+        assert!(w.collider.h[0][1].2 < 0.0, "전멸한 부대는 외곽 원이 없음 (r<0)");
+        assert!(w.collider.h[1][0].2 >= 0.0, "그룹 원은 생존 부대로 계산");
+        assert_eq!(w.target(1, 0), None, "전멸한 적 부대는 타겟이 되지 않음");
+        assert_eq!(w.target(0, 3), None);
+        assert!(w.build_groups(0)[1].r < 0.0, "지휘관 단위 충돌에서도 제외");
+        assert_eq!(w.alive_count(), 100);
+    }
+
+    // ---------- 공격 명령 (어택땅) ----------
+
+    /// A(부대 0)·B(부대 1)를 접촉 간격(중심 39)에 두고 병사 범위를 20 으로 (자동 전투가 앞줄끼리 맞붙을 수 있게)
+    fn two_units() -> World {
+        let mut w = World::new(1);
+        w.spawn(2); w.roam = false;
+        w.set_faction(0, 0); w.set_faction(1, 1);
+        w.shift_units(0, 1, 25.0, 0.0, true);
+        w.set_default_range(0, 20.0);
+        w
+    }
+    fn participants(w: &World, unit: usize) -> usize { (unit * 100..unit * 100 + 100).filter(|&i| w.atk_done[i] > 0).count() }
+
+    #[test]
+    fn automatic_battle_only_commits_the_front_line() {
+        let mut w = two_units();
+        for _ in 0..(60 * 30) { w.update(1.0 / 60.0); }
+        let (a, b) = (participants(&w, 0), participants(&w, 1));
+        assert!(a > 0 && b > 0, "전제: 앞줄은 서로 공격함 ({a}/{b})");
+        assert!(a <= 20 && b <= 20, "자동 전투는 접촉한 앞줄만 투입된다 (A {a}명, B {b}명 / 각 100명)");
+    }
+
+    #[test]
+    fn attack_move_marches_engages_en_route_commits_everyone_then_resumes_to_the_goal() {
+        let mut w = two_units();
+        let goal = (700.0, 200.0);                          // B(x≈264) 너머
+        w.attack_move(0, goal.0, goal.1);
+        assert!(w.units[0].attack_cmd && w.units[0].has_goal);
+        let (mut engaged_at, mut anchor_when_engaged, mut resumed) = (None, 0.0f32, false);
+        for f in 0..(60 * 60) {
+            w.update(1.0 / 60.0);
+            let engaged = w.units[0].attack_cmd && w.target(1, 0).is_some();
+            if engaged && engaged_at.is_none() { engaged_at = Some(f); anchor_when_engaged = w.units[0].dx; }
+            if engaged_at.is_some() && w.unit_alive[1] == 0 && w.units[0].dx > anchor_when_engaged + 50.0 { resumed = true; }
+        }
+        // (1) 이동 중 적을 만나 교전했고, 그때 목적지에 한참 못 미친 곳에서 행군을 멈췄다
+        assert!(engaged_at.is_some(), "이동 중 적 부대를 만나 교전해야 함");
+        assert!(anchor_when_engaged < goal.0 - 150.0, "교전 시작 위치 {anchor_when_engaged} (목적지 {})", goal.0);
+        // (2) 모든 병사가 동원됨: 자동 전투는 앞줄 10명 정도지만 공격 명령은 전원
+        assert!(participants(&w, 0) >= 90, "공격 명령 부대의 병사 전원이 공격에 참여 ({}명)", participants(&w, 0));
+        // (3) 적을 전멸시키고, 다시 목적지로 행군해 도착했으며, 공격 명령은 끝나 자동 전투로 복귀
+        assert_eq!(w.unit_alive[1], 0, "만난 적을 전부 처치");
+        assert!(resumed, "적이 사라지면 다시 목적지로 이동");
+        assert!((w.units[0].dx - goal.0).abs() < 1.0 && (w.units[0].dy - goal.1).abs() < 1.0, "목적지 도착 ({}, {})", w.units[0].dx, w.units[0].dy);
+        assert!(!w.units[0].attack_cmd && !w.units[0].has_goal, "도착하고 적이 없으면 공격 명령 종료");
+        assert!(w.unit_alive[0] > 50, "일방적으로 전멸하지 않음: A 생존 {}", w.unit_alive[0]);
+    }
+
+    #[test]
+    fn plain_move_does_not_stop_to_fight_unlike_attack_move() {
+        // 같은 상황에서 일반 이동은 교전을 위해 멈추지도, 전원을 동원하지도 않는다: 적 부대를 그냥 통과하며 부딪힌 병사끼리만 싸운다
+        let mut w = two_units();
+        w.order_move(0, 700.0, 200.0);
+        for _ in 0..(60 * 40) { w.update(1.0 / 60.0); }
+        assert!(!w.units[0].attack_cmd);
+        assert!((w.units[0].dx - 700.0).abs() < 10.0, "일반 이동은 적을 만나도 목적지까지 간다 ({})", w.units[0].dx);
+        assert!(w.unit_alive[1] >= 30, "일반 이동으로는 적을 전멸시키지 못함 (B 생존 {})", w.unit_alive[1]);
+        assert!(participants(&w, 0) < 95, "일반 이동은 전원이 싸우지 않음 (A 참여 {})", participants(&w, 0));
     }
 }

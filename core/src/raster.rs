@@ -76,6 +76,7 @@ impl Raster {
         for (u, unit) in world.units.iter().enumerate() {
             let color = pack(if u as i32 == selected { WHITE } else { PALETTE[world.display_color(u)] });
             for i in unit.first..unit.first + UNIT_SIZE {
+                if !world.alive(i) { continue; }   // 죽은 병사는 그리지 않음
                 let (px, py) = world.render_pos(i);   // 시뮬레이션 위치 + 공격/피격 떨림
                 self.stamp(((px - cam_x) * scale) as i32, ((py - cam_y) * scale) as i32, size, color);
             }
@@ -83,6 +84,7 @@ impl Raster {
         // 공격 막대: 휘두르는 중인 병사의 선분을 그린다 (끝에서 배경색으로 흐려짐)
         let thick = ((scale * 0.35).round() as i32).max(1);
         for i in 0..world.soldier_count() {
+            if !world.alive(i) { continue; }
             let Some((x0, y0, x1, y1, fade)) = world.swing_segment(i) else { continue };
             let blend = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * fade).round() as u8;
             let col = pack([blend(STICK[0], BG[0]), blend(STICK[1], BG[1]), blend(STICK[2], BG[2])]);

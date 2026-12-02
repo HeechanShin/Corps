@@ -34,10 +34,12 @@ impl Default for SoldierCollider {
 }
 
 fn enclose(ch: &[H]) -> H {
+    let live: Vec<&H> = ch.iter().filter(|c| c.2 >= 0.0).collect();   // 전멸한 하위 원(r<0)은 무시
+    if live.is_empty() { return (0.0, 0.0, -1.0); }
     let (mut x, mut y) = (0.0, 0.0);
-    for c in ch { x += c.0; y += c.1; }
-    x /= ch.len() as f32; y /= ch.len() as f32;
-    (x, y, ch.iter().map(|c| (c.0 - x).hypot(c.1 - y) + c.2).fold(0.0, f32::max))
+    for c in &live { x += c.0; y += c.1; }
+    x /= live.len() as f32; y /= live.len() as f32;
+    (x, y, live.iter().map(|c| (c.0 - x).hypot(c.1 - y) + c.2).fold(0.0, f32::max))
 }
 
 impl SoldierCollider {
@@ -49,11 +51,12 @@ impl SoldierCollider {
         for lv in 0..3 { self.h[lv].clear(); self.fac[lv].clear(); }
         if nu == 0 { return; }
         for u in 0..nu {
+            if w.unit_alive[u] == 0 { self.h[0].push((0.0, 0.0, -1.0)); continue; }   // 전멸한 부대
             let r = u * UNIT_SIZE..(u + 1) * UNIT_SIZE;
-            let (mut mx, mut my) = (0.0, 0.0);
-            for i in r.clone() { mx += w.sx[i]; my += w.sy[i]; }
-            mx /= UNIT_SIZE as f32; my /= UNIT_SIZE as f32;
-            let rad = r.map(|i| (w.sx[i] - mx).hypot(w.sy[i] - my)).fold(0.0, f32::max);
+            let (mut mx, mut my, mut cnt) = (0.0, 0.0, 0.0f32);
+            for i in r.clone() { if w.alive(i) { mx += w.sx[i]; my += w.sy[i]; cnt += 1.0; } }
+            mx /= cnt; my /= cnt;
+            let rad = r.filter(|&i| w.alive(i)).map(|i| (w.sx[i] - mx).hypot(w.sy[i] - my)).fold(0.0, f32::max);
             self.h[0].push((mx, my, rad + SOLDIER_R));
         }
         self.h[1] = self.h[0].chunks(10).map(enclose).collect();
@@ -86,6 +89,7 @@ impl SoldierCollider {
             }
             if let (Some(fa), Some(fb)) = (self.fac[lv][a], self.fac[lv][b]) { if fa == fb { continue; } }
             let (ha, hb) = (self.h[lv][a], self.h[lv][b]);
+            if ha.2 < 0.0 || hb.2 < 0.0 { continue; }   // 전멸한 쪽은 검사 대상이 아님
             if (ha.0 - hb.0).hypot(ha.1 - hb.1) >= ha.2 + hb.2 + margin { continue; }
             if lv == 0 { out.push((a as u32, b as u32)); continue; }
             for ca in self.kids(lv, a) { for cb in self.kids(lv, b) { self.stack.push((0, (lv - 1) as u8, ca as u32, cb as u32)); } }
@@ -113,8 +117,8 @@ impl SoldierCollider {
         let (mut na, mut nb) = (0, 0);
         for s in 0..UNIT_SIZE {
             let (a, b) = (i * UNIT_SIZE + s, j * UNIT_SIZE + s);
-            if (w.sx[a] - hj.0).hypot(w.sy[a] - hj.1) < hj.2 + SOLDIER_R { la[na] = a as u32; na += 1; }
-            if (w.sx[b] - hi.0).hypot(w.sy[b] - hi.1) < hi.2 + SOLDIER_R { lb[nb] = b as u32; nb += 1; }
+            if w.alive(a) && (w.sx[a] - hj.0).hypot(w.sy[a] - hj.1) < hj.2 + SOLDIER_R { la[na] = a as u32; na += 1; }
+            if w.alive(b) && (w.sx[b] - hi.0).hypot(w.sy[b] - hi.1) < hi.2 + SOLDIER_R { lb[nb] = b as u32; nb += 1; }
         }
         self.pairs_checked += 2 * UNIT_SIZE as u64;
         let (dmax, d2max) = (2.0 * SOLDIER_R, 4.0 * SOLDIER_R * SOLDIER_R);
@@ -173,6 +177,7 @@ mod tests {
         w.spawn(n_units);
         w.roam = false;
         w.soldier_approach = false;   // 충돌 테스트는 접근 없이 슬롯 위치에서 본다
+        w.attack = false;             // 공격으로 병사가 죽지 않게 (충돌 물리만 본다)
         for i in 0..n_units { w.set_faction(i, (i % 2) as u8); }
         w
     }
