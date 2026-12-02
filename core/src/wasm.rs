@@ -60,7 +60,7 @@ impl Core {
     }
 }
 
-/// 소프트웨어 래스터라이저 (밀도 누적 안티앨리어싱). 결과 버퍼는 out_ptr()로 wasm 메모리에서 직접 읽는다.
+/// 소프트웨어 래스터라이저 (배경·격자·병사). 결과 버퍼는 out_ptr()로 wasm 메모리에서 직접 읽는다.
 #[wasm_bindgen]
 pub struct Raster { r: Rast }
 
