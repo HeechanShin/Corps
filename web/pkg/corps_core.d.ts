@@ -31,6 +31,10 @@ export class Core {
    * 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
    */
   debug_groups(li: number): Float32Array;
+  /**
+   * 그룹 외곽 원 [x, y, r] (level 1=천부장 그룹, 2=군단). 없으면 빈 배열
+   */
+  group_circle(level: number, idx: number): Float32Array;
   set_cohesion(v: boolean): void;
   /**
    * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
@@ -72,8 +76,10 @@ export class Core {
   unit_attack_cmd(ui: number): boolean;
   color_by_faction(): boolean;
   formation_radius(k: number): number;
+  order_move_group(a: number, b: number, x: number, y: number): void;
   set_attack_range(v: number): void;
   soldier_approach(): boolean;
+  attack_move_group(a: number, b: number, x: number, y: number): void;
   set_auto_approach(v: boolean): void;
   set_default_range(level: number, r: number): void;
   /**
@@ -113,6 +119,10 @@ export class Core {
    */
   set_soldier_collision(v: boolean): void;
   set_apply_formation_all(form: number): void;
+  /**
+   * 지휘관(부대·천부장·만부장) 단위 충돌을 적 부대끼리도 적용 (기본 꺼짐: 적끼리는 파고들어 교전)
+   */
+  set_enemy_commander_collision(v: boolean): void;
   constructor(seed: number);
   roam(): boolean;
   /**
@@ -189,6 +199,7 @@ export interface InitOutput {
   readonly core_apply_formation: (a: number, b: number, c: number) => void;
   readonly core_attack: (a: number) => number;
   readonly core_attack_move: (a: number, b: number, c: number, d: number) => void;
+  readonly core_attack_move_group: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_attack_participants: (a: number, b: number) => number;
   readonly core_attacks_total: (a: number) => number;
   readonly core_auto_approach: (a: number) => number;
@@ -205,12 +216,14 @@ export interface InitOutput {
   readonly core_formation_count: (a: number) => number;
   readonly core_formation_radius: (a: number, b: number) => number;
   readonly core_formation_slots: (a: number, b: number) => [number, number];
+  readonly core_group_circle: (a: number, b: number, c: number) => [number, number];
   readonly core_hp_summary: (a: number) => [number, number];
   readonly core_hull_gap: (a: number, b: number, c: number, d: number) => number;
   readonly core_new: (a: number) => number;
   readonly core_noise: (a: number) => number;
   readonly core_noise_table_ptr: (a: number) => number;
   readonly core_order_move: (a: number, b: number, c: number, d: number) => void;
+  readonly core_order_move_group: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_palette: (a: number) => [number, number];
   readonly core_ph_ptr: (a: number) => number;
   readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
@@ -229,6 +242,7 @@ export interface InitOutput {
   readonly core_set_death: (a: number, b: number) => void;
   readonly core_set_default_range: (a: number, b: number, c: number) => void;
   readonly core_set_default_stats: (a: number, b: number, c: number, d: number) => void;
+  readonly core_set_enemy_commander_collision: (a: number, b: number) => void;
   readonly core_set_faction: (a: number, b: number, c: number) => void;
   readonly core_set_noise: (a: number, b: number) => void;
   readonly core_set_range: (a: number, b: number, c: number, d: number) => void;

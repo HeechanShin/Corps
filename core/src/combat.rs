@@ -49,6 +49,7 @@ impl World {
             self.atk_done[a] += 1;
             if self.death && before > 0.0 && self.hp[b] <= 0.0 {            // 사망: 생존 수 감소, 진행 중인 모션·타겟 정리
                 self.unit_alive[b / crate::formation::UNIT_SIZE] -= 1;
+                self.pack_dirty[b / crate::formation::UNIT_SIZE] = true;          // 남은 병사가 앞으로 채우도록 재배치 예약
                 self.stat_deaths += 1;
                 self.shk_t[b] = f32::INFINITY; self.swg_t[b] = f32::INFINITY; self.ox[b] = 0.0; self.oy[b] = 0.0;
                 self.targets.soldier[b] = -1;
@@ -330,13 +331,60 @@ mod tests {
     }
     fn participants(w: &World, unit: usize) -> usize { (unit * 100..unit * 100 + 100).filter(|&i| w.atk_done[i] > 0).count() }
 
+    /// 교착 해소: 앞줄이 죽으면 남은 병사가 앞으로 채워 교전이 끝까지 이어진다 (이전에는 생존 97/90 에서 멈췄음)
     #[test]
-    fn automatic_battle_only_commits_the_front_line() {
+    fn automatic_battle_no_longer_deadlocks_and_runs_until_one_side_is_wiped_out() {
         let mut w = two_units();
-        for _ in 0..(60 * 30) { w.update(1.0 / 60.0); }
-        let (a, b) = (participants(&w, 0), participants(&w, 1));
-        assert!(a > 0 && b > 0, "전제: 앞줄은 서로 공격함 ({a}/{b})");
-        assert!(a <= 20 && b <= 20, "자동 전투는 접촉한 앞줄만 투입된다 (A {a}명, B {b}명 / 각 100명)");
+        for _ in 0..(60 * 40) { w.update(1.0 / 60.0); }
+        assert!(w.unit_alive[0] == 0 || w.unit_alive[1] == 0, "한쪽이 전멸할 때까지 교전이 이어져야 함 (A {} / B {})", w.unit_alive[0], w.unit_alive[1]);
+        assert!(w.stat_deaths >= 100);
+    }
+
+    /// 대형 재배치: 앞줄이 죽으면 남은 병사가 대형의 앞쪽 슬롯을 채우고, 대형은 뒤에서부터 줄어든다
+    #[test]
+    fn survivors_refill_the_front_slots_and_the_formation_shrinks_from_the_rear() {
+        let mut w = World::new(1);
+        w.spawn(1); w.roam = false;
+        let (f_max, f_min) = (w.tx[..100].iter().cloned().fold(f32::MIN, f32::max), w.tx[..100].iter().cloned().fold(f32::MAX, f32::min));
+        // 앞(+x) 줄 = 방진의 col 9 (i % 10 == 9) 10명 사망
+        for i in 0..100 { if i % 10 == 9 { w.hp[i] = 0.0; } }
+        w.unit_alive[0] = 90;
+        w.pack_unit(0);
+        let alive: Vec<usize> = (0..100).filter(|&i| w.alive(i)).collect();
+        let (nf_max, nf_min) = (alive.iter().map(|&i| w.tx[i]).fold(f32::MIN, f32::max), alive.iter().map(|&i| w.tx[i]).fold(f32::MAX, f32::min));
+        assert!((nf_max - f_max).abs() < 1e-3, "맨 앞 슬롯은 다시 채워짐 ({nf_max} / {f_max})");
+        assert!((nf_min - (f_min + 2.2)).abs() < 1e-3, "맨 뒤 한 줄(2.2)이 줄어듦 ({nf_min} / {})", f_min + 2.2);
+        let mut slots: Vec<(i32, i32)> = alive.iter().map(|&i| ((w.tx[i] * 100.0) as i32, (w.ty[i] * 100.0) as i32)).collect();
+        slots.sort(); slots.dedup();
+        assert_eq!(slots.len(), 90, "남은 90명은 서로 다른 슬롯 90개");
+        // 진형을 바꿔도(apply_formation) 죽은 병사 자리를 비우고 남은 병사만 앞쪽 슬롯에 배정
+        w.apply_formation(0, 0, 0.0);
+        let alive_slots: std::collections::HashSet<(i32, i32)> = alive.iter().map(|&i| ((w.tx[i] * 100.0) as i32, (w.ty[i] * 100.0) as i32)).collect();
+        assert_eq!(alive_slots.len(), 90, "진형 변경 후에도 남은 병사끼리 슬롯이 겹치지 않음");
+    }
+
+    #[test]
+    fn group_commands_move_every_unit_by_the_same_offset_keeping_the_formation() {
+        let mut w = World::new(1);
+        w.spawn(30); w.roam = false;
+        let before: Vec<(f32, f32)> = (0..30).map(|i| (w.units[i].dx, w.units[i].dy)).collect();
+        let c0 = w.group_center(0, 30).unwrap();
+        w.attack_move_group(0, 30, c0.0 + 500.0, c0.1 - 120.0);
+        for i in 0..30 {
+            assert!(w.units[i].attack_cmd && w.units[i].has_goal, "군단의 모든 부대에 공격 명령");
+            let (gx, gy) = (w.units[i].gx, w.units[i].gy);
+            assert!((gx - (before[i].0 + 500.0)).abs() < 1e-3 && (gy - (before[i].1 - 120.0)).abs() < 1e-3, "부대 {i} 목적지는 자기 위치 + 같은 이동량");
+        }
+        let c1 = w.group_center(0, 30).unwrap();
+        assert!((c1.0 - c0.0).abs() < 1e-3);   // 명령만으로는 아직 움직이지 않음 (행군은 update 에서)
+        for _ in 0..(60 * 8) { w.update(1.0 / 60.0); }
+        let c2 = w.group_center(0, 30).unwrap();
+        assert!(c2.0 > c0.0 + 100.0, "군단이 목적지 쪽으로 행군 중 ({} → {})", c0.0, c2.0);
+        // 일반 이동 명령(군단)은 공격 명령을 걸지 않는다
+        let mut w2 = World::new(1);
+        w2.spawn(30); w2.roam = false;
+        w2.order_move_group(0, 30, c0.0 + 500.0, c0.1);
+        assert!((0..30).all(|i| !w2.units[i].attack_cmd && w2.units[i].has_goal));
     }
 
     #[test]
@@ -362,18 +410,27 @@ mod tests {
         assert!(resumed, "적이 사라지면 다시 목적지로 이동");
         assert!((w.units[0].dx - goal.0).abs() < 1.0 && (w.units[0].dy - goal.1).abs() < 1.0, "목적지 도착 ({}, {})", w.units[0].dx, w.units[0].dy);
         assert!(!w.units[0].attack_cmd && !w.units[0].has_goal, "도착하고 적이 없으면 공격 명령 종료");
-        assert!(w.unit_alive[0] > 50, "일방적으로 전멸하지 않음: A 생존 {}", w.unit_alive[0]);
+        assert!(w.unit_alive[0] > 5, "A 도 일부는 살아남음: A 생존 {}", w.unit_alive[0]);
     }
 
     #[test]
     fn plain_move_does_not_stop_to_fight_unlike_attack_move() {
-        // 같은 상황에서 일반 이동은 교전을 위해 멈추지도, 전원을 동원하지도 않는다: 적 부대를 그냥 통과하며 부딪힌 병사끼리만 싸운다
-        let mut w = two_units();
-        w.order_move(0, 700.0, 200.0);
-        for _ in 0..(60 * 40) { w.update(1.0 / 60.0); }
-        assert!(!w.units[0].attack_cmd);
-        assert!((w.units[0].dx - 700.0).abs() < 10.0, "일반 이동은 적을 만나도 목적지까지 간다 ({})", w.units[0].dx);
-        assert!(w.unit_alive[1] >= 30, "일반 이동으로는 적을 전멸시키지 못함 (B 생존 {})", w.unit_alive[1]);
-        assert!(participants(&w, 0) < 95, "일반 이동은 전원이 싸우지 않음 (A 참여 {})", participants(&w, 0));
+        // 같은 상황에서 일반 이동은 교전을 위해 멈추지 않고 적 부대를 그냥 통과한다. 공격 명령은 만난 적을 전멸시킨다
+        let run = |attack: bool| {
+            let mut w = two_units();
+            if attack { w.attack_move(0, 700.0, 200.0) } else { w.order_move(0, 700.0, 200.0) }
+            let mut stopped_early = false;
+            for f in 0..(60 * 60) {
+                w.update(1.0 / 60.0);
+                if f == 60 * 3 && w.units[0].dx < 300.0 { stopped_early = true; }   // 3초 시점에 아직 적 앞에 있나
+            }
+            (w, stopped_early)
+        };
+        let (plain, plain_stopped) = run(false);
+        let (cmd, cmd_stopped) = run(true);
+        assert!(!plain.units[0].attack_cmd);
+        assert!(!plain_stopped && cmd_stopped, "일반 이동은 멈추지 않고 지나가고(3초에 이미 통과), 공격 명령은 적 앞에서 교전하느라 멈춰 있음");
+        assert_eq!(cmd.unit_alive[1], 0, "공격 명령은 만난 적을 전부 처치");
+        assert!(plain.unit_alive[1] > 0, "일반 이동으로는 적을 전멸시키지 못함 (B 생존 {})", plain.unit_alive[1]);
     }
 }

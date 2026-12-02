@@ -245,7 +245,9 @@ impl World {
             let (mut ox, mut oy) = (self.apx[a], self.apy[a]);
             let mut t = self.targets.soldier[a];
             if t >= 0 && !self.alive(t as usize) { t = -1; }   // 타겟이 이미 죽었으면 없는 것으로
-            let leash = if self.units[a / UNIT_SIZE].attack_cmd { self.cmd_leash } else { SOLDIER_LEASH };
+            // 슬롯에서 벗어날 수 있는 최대 거리: 알아챈 적(타겟 범위 안)에게는 항상 닿을 수 있어야 한다 → max(기본 8, 범위 − 공격 거리).
+            // (범위가 이탈 한계+공격 거리보다 크면, 알아챘는데도 닿지 못해 양쪽이 서로를 보고 멈춰 서는 교착이 생긴다)
+            let leash = if self.units[a / UNIT_SIZE].attack_cmd { self.cmd_leash.max(SOLDIER_LEASH) } else { SOLDIER_LEASH.max(self.soldier_range[a] - self.attack_range) };
             if t >= 0 {
                 let b = t as usize;
                 let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
@@ -463,10 +465,12 @@ mod tests {
         w.sx[3] = 0.0; w.sy[3] = 0.0; w.sx[100] = 25.0; w.sy[100] = 0.0;
         for i in 0..200 { w.tx[i] = w.sx[i]; w.ty[i] = w.sy[i]; }
         w.set_range(0, 3, 30.0); w.set_range(0, 100, 3.0);
-        for _ in 0..240 { w.update(1.0 / 60.0); }
+        for _ in 0..360 { w.update(1.0 / 60.0); }
         let out = (w.sx[3] - w.tx[3]).hypot(w.sy[3] - w.ty[3]);
-        assert!(out > 6.0 && out <= SOLDIER_LEASH + 0.05, "슬롯에서 나간 거리 {out} (한계 {SOLDIER_LEASH})");
-        assert_eq!(w.target(0, 100), None);
+        // 이탈 한계 = max(8, 범위 30 − 공격 거리 2) = 28: 알아챈 적(간격 23.2)에게는 닿을 때까지 걸어간다 → 약 21 나가서 공격 거리 안
+        assert!(out > 15.0 && out <= 28.0 + 0.05, "슬롯에서 나간 거리 {out} (한계 28)");
+        let gap_ab = (w.sx[100] - w.sx[3]).hypot(w.sy[100] - w.sy[3]) - 1.8;
+        assert!(gap_ab <= w.attack_range + 0.3, "알아챈 적에게 공격 거리까지 접근 (간격 {gap_ab})");   // 닿고 나면 b(범위 3)도 a 를 타겟으로 잡는다
         // 타겟이 사라지면(적이 멀어지면) 다시 슬롯으로 돌아온다
         w.sx[100] = 500.0; w.tx[100] = 500.0;   // 슬롯도 같이 (안 그러면 슬롯으로 되돌아옴)
         for _ in 0..240 { w.update(1.0 / 60.0); }
@@ -491,7 +495,7 @@ mod tests {
         // 첫 프레임은 타겟이 정해지기 전이라 접근 5걸음: 걷기 5×(40/60)=3.3, 달리기는 5×2.0=10 → 한계 8
         assert!(walk > 0.5 && walk < 4.0 + 0.1, "0.1초 걷기 오프셋 {walk}");
         assert!(run > walk * 2.0, "달리기가 훨씬 빠름: 걷기 {walk} / 달리기 {run}");
-        assert!(offset_after(true, 0.5) <= SOLDIER_LEASH + 1e-4 && offset_after(false, 0.5) <= SOLDIER_LEASH + 1e-4);
+        assert!(offset_after(true, 0.5) <= 28.0 + 1e-4 && offset_after(false, 0.5) <= 28.0 + 1e-4);   // 이탈 한계 max(8, 30−2)
     }
 
     /// 자동 접근: 두 군단이 서로를 타겟으로 잡고 다가가서 외곽 원이 맞닿으면 멈춘다. 꺼 두면 움직이지 않는다

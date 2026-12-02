@@ -101,6 +101,16 @@ impl Core {
         let f = self.w.units[ui].first;
         (f..f + crate::formation::UNIT_SIZE).filter(|&i| self.w.atk_done[i] > 0).count() as u32
     }
+    // ----- 군단/그룹 단위 명령: 부대 a..b 를 한 무리로 (무리 중심이 (x, y) 로, 각 부대는 자기 위치를 유지한 채 같은 만큼 이동) -----
+    pub fn order_move_group(&mut self, a: usize, b: usize, x: f32, y: f32) { self.w.order_move_group(a, b, x, y); }
+    pub fn attack_move_group(&mut self, a: usize, b: usize, x: f32, y: f32) { self.w.attack_move_group(a, b, x, y); }
+    /// 그룹 외곽 원 [x, y, r] (level 1=천부장 그룹, 2=군단). 없으면 빈 배열
+    pub fn group_circle(&self, level: usize, idx: usize) -> Vec<f32> {
+        let h = &self.w.collider.h[level.clamp(1, 2)];
+        match h.get(idx) { Some(c) if c.2 >= 0.0 => vec![c.0, c.1, c.2], _ => vec![] }
+    }
+    /// 지휘관(부대·천부장·만부장) 단위 충돌을 적 부대끼리도 적용 (기본 꺼짐: 적끼리는 파고들어 교전)
+    pub fn set_enemy_commander_collision(&mut self, v: bool) { self.w.enemy_commander_collision = v; }
     pub fn set_attack(&mut self, v: bool) { self.w.attack = v; }
     pub fn attack(&self) -> bool { self.w.attack }
     pub fn set_attack_range(&mut self, v: f32) { self.w.attack_range = v; }

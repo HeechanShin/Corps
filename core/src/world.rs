@@ -149,8 +149,14 @@ pub struct World {
     pub stat_damage: f64,
     /// 사망 처리: 체력이 0 이 되면 전투에서 빠지고 화면에서 사라진다 (끄면 체력 0 이어도 계속 싸움). 기본 켜짐
     pub death: bool,
+    /// 지휘관(부대·천부장·만부장) 단위 충돌을 적 부대끼리도 적용할지. 기본 꺼짐: 아군끼리만 밀어내고, 적끼리는 파고들어 교전한다
+    /// (적 병사끼리의 겹침은 병사 단위 충돌이 막는다). 켜면 적 군단은 서로의 원을 뚫지 못한다.
+    pub enemy_commander_collision: bool,
     /// 부대별 생존 병사 수 / 누적 사망 / 병사별 공격 성공 횟수
     pub unit_alive: Vec<u32>,
+    /// 부대별: 죽은 병사가 생겨 재배치가 필요한가 / 재배치 쿨다운(초)
+    pub pack_dirty: Vec<bool>,
+    pub pack_cd: Vec<f32>,
     pub stat_deaths: u64,
     pub atk_done: Vec<u32>,
     /// 공격 명령 중인 부대의 병사: 타겟을 찾는 범위(병사 원 간격)와 슬롯에서 벗어날 수 있는 최대 거리
@@ -242,7 +248,10 @@ impl World {
             default_attack: 1.0,
             stat_damage: 0.0,
             death: true,
+            enemy_commander_collision: false,
             unit_alive: Vec::new(),
+            pack_dirty: Vec::new(),
+            pack_cd: Vec::new(),
             stat_deaths: 0,
             atk_done: Vec::with_capacity(CAP_SOLDIERS),
             cmd_range: 60.0,
@@ -288,7 +297,7 @@ impl World {
 
     pub fn reset(&mut self) {
         self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear(); self.ph.clear();
-        self.unit_alive.clear(); self.atk_done.clear();
+        self.unit_alive.clear(); self.pack_dirty.clear(); self.pack_cd.clear(); self.atk_done.clear();
         self.apx.clear(); self.apy.clear(); self.hp.clear(); self.hp_max.clear(); self.atk_power.clear(); self.atk_int.clear();
         self.atk_cd.clear(); self.shk_t.clear(); self.shk_x.clear(); self.shk_y.clear(); self.swg_t.clear(); self.swg_a.clear(); self.ox.clear(); self.oy.clear();
         self.soldier_range.clear(); self.unit_range.clear(); self.g1_range.clear(); self.g2_range.clear();
@@ -315,6 +324,7 @@ impl World {
         }
         self.unit_range.push(self.default_range[1]);
         self.unit_alive.push(UNIT_SIZE as u32);
+        self.pack_dirty.push(false); self.pack_cd.push(0.0);
         self.units.push(Unit {
             first, cx, cy, dx: cx, dy: cy, face: 0.0, form, faction: ((units_len / G2) % 2) as u8, attack_cmd: false, gx: cx, gy: cy, has_goal: false, detached: false, gprev: f32::MAX, gstuck: 0.0,
             has_wo: false, sm: 1.0, stm: 1.0, snt: 0.0, wo: [0.0; 2], wt: 0.0, rt: 0.0, lx: cx, ly: cy,
@@ -365,6 +375,7 @@ impl World {
             self.tx[sold[i]] = wx[slot[i]];
             self.ty[sold[i]] = wy[slot[i]];
         }
+        if self.unit_alive[ui] < UNIT_SIZE as u32 { self.pack_unit(ui); }   // 죽은 병사가 있으면 남은 병사를 대형 앞쪽 슬롯에 다시 채움
     }
 
     /// 이동 명령: 목적지만 기록한다. 부대(슬롯)는 update 에서 MARCH_SPEED 로 행군하고 병사는 슬롯을 따라간다
@@ -555,13 +566,18 @@ impl World {
             let l = &LEVELS[li];
             for _ in 0..l.iter {
                 let gs = self.build_groups(li);
+                // 그룹의 진영 (소속 부대가 전부 같은 진영일 때만)
+                let gf: Vec<Option<u8>> = gs.iter().map(|g| { let f = self.units[g.a].faction; if self.units[g.a..g.b].iter().all(|u| u.faction == f) { Some(f) } else { None } }).collect();
                 // 같은 상위 그룹 안의 형제끼리만 비교 (블록 단위 → O(n·블록크기))
                 let per_block = if l.parent == usize::MAX { gs.len().max(1) } else { l.parent / l.size };
-                for block in gs.chunks(per_block) {
+                for (bi, block) in gs.chunks(per_block).enumerate() {
                     for i in 0..block.len() {
                         for j in i + 1..block.len() {
                             let (ga, gb) = (block[i], block[j]);
                             if ga.r < 0.0 || gb.r < 0.0 { continue; }   // 전멸한 부대/그룹은 충돌하지 않음
+                            if !self.enemy_commander_collision {
+                                if let (Some(fa), Some(fb)) = (gf[bi * per_block + i], gf[bi * per_block + j]) { if fa != fb { continue; } }   // 적 부대끼리는 밀어내지 않음
+                            }
                             let (mut dx, mut dy) = (gb.x - ga.x, gb.y - ga.y);
                             let mut d = dx.hypot(dy);
                             let pen = ga.r + gb.r - d - l.allow * ga.r.min(gb.r);
@@ -725,6 +741,7 @@ impl World {
         if self.attack { self.update_attacks(dt); }
         self.update_shake(dt);
         self.update_swing(dt);
+        self.update_packing(dt);
     }
 
     // ---------- 렌더러용 요약 (LOD) ----------
@@ -805,6 +822,7 @@ mod tests {
     fn hierarchical_collision_strengths() {
         let mut w = world(200);
         w.roam = false;
+        for i in 0..200 { w.set_faction(i, 0); }   // 계층 충돌은 아군끼리의 규칙 (적끼리는 enemy_commander_collision 이 꺼져 있으면 밀어내지 않음)
         // 천부장 그룹 하나를 다른 만부장 그룹 한가운데로, 같은 만부장 안의 천부장 그룹끼리도 겹치게 보냄
         let (tx, ty) = (w.units[150].cx, w.units[150].cy);
         for i in 0..10 { w.order_move(i, tx, ty); }
@@ -900,6 +918,25 @@ mod tests {
         w.roam = true;                                    // 자유 이동에 들어가면 다시 합류
         for _ in 0..60 { w.update(1.0 / 60.0); }
         assert!(!w.units[3].detached);
+    }
+
+    #[test]
+    fn commander_collision_applies_to_allies_only_unless_the_flag_is_on() {
+        // 같은 천부장 그룹의 두 부대를 거의 같은 자리에 둔다: 아군이면 백부장 충돌이 밀어내 최소 간격(≈39)을 지키고,
+        // 적이면(기본) 밀어내지 않아 파고들 수 있다. enemy_commander_collision 을 켜면 적도 밀어낸다.
+        let dist_after = |f1: u8, enemy_flag: bool| {
+            let mut w = world(2);
+            w.roam = false; w.soldier_collision = false; w.attack = false; w.soldier_approach = false;
+            w.set_faction(0, 0); w.set_faction(1, f1);
+            w.enemy_commander_collision = enemy_flag;
+            w.shift_units(1, 2, -50.0, 0.0, true);          // 중심 간격 64 → 14
+            for _ in 0..300 { w.update(1.0 / 60.0); }
+            (w.units[0].cx - w.units[1].cx).hypot(w.units[0].cy - w.units[1].cy)
+        };
+        let (ally, enemy, enemy_flag) = (dist_after(0, false), dist_after(1, false), dist_after(1, true));
+        assert!(ally > 30.0, "아군은 서로 밀어냄 ({ally})");
+        assert!(enemy < 20.0, "적 부대끼리는 지휘관 단위로 밀어내지 않음 ({enemy})");
+        assert!(enemy_flag > 30.0, "플래그를 켜면 적도 밀어냄 ({enemy_flag})");
     }
 
     #[test]

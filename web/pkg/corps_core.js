@@ -186,6 +186,18 @@ export class Core {
         return v1;
     }
     /**
+     * 그룹 외곽 원 [x, y, r] (level 1=천부장 그룹, 2=군단). 없으면 빈 배열
+     * @param {number} level
+     * @param {number} idx
+     * @returns {Float32Array}
+     */
+    group_circle(level, idx) {
+        const ret = wasm.core_group_circle(this.__wbg_ptr, level, idx);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
      * @param {boolean} v
      */
     set_cohesion(v) {
@@ -342,6 +354,15 @@ export class Core {
         return ret;
     }
     /**
+     * @param {number} a
+     * @param {number} b
+     * @param {number} x
+     * @param {number} y
+     */
+    order_move_group(a, b, x, y) {
+        wasm.core_order_move_group(this.__wbg_ptr, a, b, x, y);
+    }
+    /**
      * @param {number} v
      */
     set_attack_range(v) {
@@ -353,6 +374,15 @@ export class Core {
     soldier_approach() {
         const ret = wasm.core_soldier_approach(this.__wbg_ptr);
         return ret !== 0;
+    }
+    /**
+     * @param {number} a
+     * @param {number} b
+     * @param {number} x
+     * @param {number} y
+     */
+    attack_move_group(a, b, x, y) {
+        wasm.core_attack_move_group(this.__wbg_ptr, a, b, x, y);
     }
     /**
      * @param {boolean} v
@@ -456,6 +486,13 @@ export class Core {
      */
     set_apply_formation_all(form) {
         wasm.core_set_apply_formation_all(this.__wbg_ptr, form);
+    }
+    /**
+     * 지휘관(부대·천부장·만부장) 단위 충돌을 적 부대끼리도 적용 (기본 꺼짐: 적끼리는 파고들어 교전)
+     * @param {boolean} v
+     */
+    set_enemy_commander_collision(v) {
+        wasm.core_set_enemy_commander_collision(this.__wbg_ptr, v);
     }
     /**
      * @param {number} seed

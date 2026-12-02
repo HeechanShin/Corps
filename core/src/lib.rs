@@ -4,6 +4,7 @@ pub mod collide;
 pub mod combat;
 pub mod formation;
 pub mod raster;
+pub mod pack;
 pub mod rng;
 pub mod target;
 pub mod world;

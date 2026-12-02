@@ -36,7 +36,7 @@
   <button class="btn" id="reset">초기화</button>
 </div>
 <div id="menu"><h3>진형 선택</h3><div class="grid" id="grid"></div></div>
-<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · Q → 땅 클릭: 공격 이동(어택땅) · 드래그: 화면 이동 · 스페이스: 자유 이동 on/off · 휠: 확대/축소 · G: 충돌 범위 (청록=백부장 / 녹색=천부장 / 적색=만부장) · C: 응집력 · N: 속도 노이즈</div>
+<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 1/2/3: 선택 범위(부대/천부장 그룹/군단) · Q → 땅 클릭: 공격 이동(어택땅) · 드래그: 화면 이동 · 스페이스: 자유 이동 on/off · 휠: 확대/축소 · G: 충돌 범위 (청록=백부장 / 녹색=천부장 / 적색=만부장) · C: 응집력 · N: 속도 노이즈</div>
 <div id="err"></div>
 <script type="module">
 import init, {Core, Raster} from './pkg/corps_core.js';
@@ -70,7 +70,7 @@ function resize() {
 addEventListener('resize', resize); resize();
 
 /* ---------- 카메라 ---------- */
-let camX = 0, camY = 0, zoom = 1, selected = -1, showDebug = false, showTargets = false, timeScale = 1, attackMoveMode = false;
+let camX = 0, camY = 0, zoom = 1, selected = -1, showDebug = false, showTargets = false, timeScale = 1, attackMoveMode = false, selScope = 0;   // selScope: 0=부대, 1=천부장 그룹(10부대), 2=군단(100부대)
 function fitCamera() {
   const [x0, y0, x1, y1] = core.bounds();
   const w = x1 - x0 + 200, h = y1 - y0 + 200;
@@ -104,7 +104,7 @@ function drawBlobs(l) {
 function render() {
   const l = lod();
   // 배경·격자·병사는 Rust 래스터라이저가 기기 해상도(×devicePixelRatio)로 그린다
-  raster.render(core, camX, camY, zoom * dpr, selected, l === 0);
+  raster.render(core, camX, camY, zoom * dpr, selScope === 0 ? selected : -1, l === 0);   // 단일 부대 선택일 때만 흰색 강조
   const view = new Uint8ClampedArray(wasm.memory.buffer, raster.out_ptr(), cv.width * cv.height * 4);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.putImageData(new ImageData(view, cv.width, cv.height), 0, 0);
@@ -126,6 +126,14 @@ function render() {
       const t = core.target_lines(lv);
       for (let k = 0; k < t.length; k += 4) { const [x0, y0] = toScreen(t[k], t[k + 1]), [x1, y1] = toScreen(t[k + 2], t[k + 3]); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); }
       ctx.stroke();
+    }
+  }
+  if (selected >= 0 && selScope > 0) {   // 그룹 선택 표시: 그룹 외곽 원 (금색 점선)
+    const size = selScope === 1 ? 10 : 100, c = core.group_circle(selScope, Math.floor(selected / size));
+    if (c.length) {
+      const [x, y] = toScreen(c[0], c[1]);
+      ctx.strokeStyle = '#f0d98a'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.arc(x, y, c[2] * zoom, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]);
     }
   }
   if (selected >= 0) {   // 선택 표시 (사각형 + 목적지)
@@ -161,6 +169,19 @@ function showMenu(x, y) {
 function hideMenu() { menu.style.display = 'none'; }
 menu.addEventListener('pointerdown', e => e.stopPropagation());
 
+/* ---------- 선택 범위 / 명령 ---------- */
+const SCOPE_NAMES = ['부대(100명)', '천부장 그룹(10부대)', '군단(100부대)'];
+function scopeRange() {                      // 선택한 부대가 속한 범위의 부대 번호 [a, b)
+  if (selected < 0 || selScope === 0) return [selected, selected + 1];
+  const size = selScope === 1 ? 10 : 100, a = Math.floor(selected / size) * size;
+  return [a, Math.min(a + size, core.unit_count())];
+}
+function issue(attack, wx, wy) {             // 이동/공격 이동 명령: 범위가 부대면 그 부대만, 아니면 무리 전체(대형 유지)
+  const [a, b] = scopeRange();
+  if (selScope === 0) { attack ? core.attack_move(selected, wx, wy) : core.order_move(selected, wx, wy); }
+  else { attack ? core.attack_move_group(a, b, wx, wy) : core.order_move_group(a, b, wx, wy); }
+}
+
 /* ---------- 입력 ---------- */
 let drag = null;
 cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); drag = {x: e.clientX, y: e.clientY, cx: camX, cy: camY, moved: false}; });
@@ -174,9 +195,9 @@ cv.addEventListener('pointerup', e => {
   if (!drag) return; const d = drag; drag = null;
   if (d.moved) return;
   const [wx, wy] = toWorld(e.clientX, e.clientY), hit = core.pick_unit(wx, wy, zoom);
-  if (attackMoveMode && selected >= 0 && hit < 0) { core.attack_move(selected, wx, wy); attackMoveMode = false; hideMenu(); }   // 공격 이동(어택땅)
-  else if (hit >= 0) { selected = hit; attackMoveMode = false; showMenu(e.clientX, e.clientY); }
-  else if (selected >= 0 && menu.style.display === 'none') core.order_move(selected, wx, wy);
+  if (attackMoveMode && selected >= 0 && hit < 0) { issue(true, wx, wy); attackMoveMode = false; hideMenu(); }   // 공격 이동(어택땅)
+  else if (hit >= 0) { selected = hit; selScope = 0; attackMoveMode = false; showMenu(e.clientX, e.clientY); }
+  else if (selected >= 0 && menu.style.display === 'none') issue(false, wx, wy);
   else hideMenu();
 });
 cv.addEventListener('wheel', e => {
@@ -202,6 +223,7 @@ addEventListener('keydown', e => {
   if (e.key === 'a' || e.key === 'A') core.set_auto_approach(!core.auto_approach());
   if (e.key === 's' || e.key === 'S') core.set_soldier_approach(!core.soldier_approach());
   if (e.key === 'k' || e.key === 'K') core.set_attack(!core.attack());
+  if ((e.key === '1' || e.key === '2' || e.key === '3') && selected >= 0) { selScope = +e.key - 1; }   // 선택 범위: 1=부대 2=천부장 그룹 3=군단
   if (e.key === 'q' || e.key === 'Q') { if (selected >= 0) { attackMoveMode = true; hideMenu(); } }   // 선택한 부대에 공격 이동: Q → 지점 클릭
   if (e.key === 'r' || e.key === 'R') core.set_soldier_run(!core.soldier_run());
   if (e.key === 'f' || e.key === 'F') core.set_color_by_faction(!core.color_by_faction());
@@ -220,7 +242,7 @@ function frame(t) {
     hudT = 0; const tc = core.target_counts(), hs = core.hp_summary();
     hud.innerHTML = `병력 <b>${core.soldier_count().toLocaleString()}</b>명 · ${core.unit_count().toLocaleString()}부대<br>FPS ${fps.toFixed(0)} · 배율 ${zoom.toFixed(2)}x · ${LOD_NAMES[lod()]}<br>` +
       `계산 ${simMs.toFixed(1)}ms · 그리기 ${drawMs.toFixed(1)}ms · 해상도 ${cv.width}×${cv.height} (×${dpr})<br>적군 병사 접촉 ${core.contacts().toLocaleString()}쌍<br>타겟 보유: 병사 ${tc[0].toLocaleString()} · 백 ${tc[1]} · 천 ${tc[2]} · 만 ${tc[3]} (T: 선 표시) · 그룹 접근 ${core.auto_approach() ? 'ON' : 'OFF'} (A) · 병사 접근 ${core.soldier_approach() ? (core.soldier_run() ? '달리기' : '걷기') : 'OFF'} (S, 달리기 R)<br>공격 ${core.attack() ? 'ON' : 'OFF'} (K) · 누적 ${core.attacks_total().toLocaleString()}회 · 피해 합계 ${core.damage_total().toFixed(1)}<br>체력 평균 ${hs[0].toFixed(2)} · 최소 ${hs[1].toFixed(1)} · 생존 ${core.alive_count().toLocaleString()}명 · 사망 ${core.deaths_total().toLocaleString()}명<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
-      (selected >= 0 ? `<br>선택: ${selected + 1}번 부대 (${FORM_NAMES[core.unit_info(selected)[4]]})${core.unit_attack_cmd(selected) ? ' · 공격 명령 중' : ''}` : '') + (attackMoveMode ? '<br><b>공격 이동 모드: 목적지를 클릭하세요</b>' : '');
+      (selected >= 0 ? `<br>선택: ${selected + 1}번 부대 (${FORM_NAMES[core.unit_info(selected)[4]]})${core.unit_attack_cmd(selected) ? ' · 공격 명령 중' : ''}` : '') + (selected >= 0 ? `<br>선택 범위: ${SCOPE_NAMES[selScope]} (1/2/3)` : '') + (attackMoveMode ? '<br><b>공격 이동 모드: 목적지를 클릭하세요</b>' : '');
   }
   requestAnimationFrame(frame);
 }
