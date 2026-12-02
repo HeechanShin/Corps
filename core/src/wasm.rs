@@ -36,6 +36,9 @@ impl Core {
     pub fn contacts(&self) -> u64 { self.w.collider.contacts }
     // ----- 자동공격 범위 / 타겟 (level: 0=병사, 1=백부장, 2=천부장, 3=만부장) -----
     /// 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
+    /// 타겟이 있는 병사가 타겟 병사 쪽으로 걸어감 (슬롯에서 일정 거리까지). 기본 꺼짐
+    pub fn set_soldier_approach(&mut self, v: bool) { self.w.soldier_approach = v; }
+    pub fn soldier_approach(&self) -> bool { self.w.soldier_approach }
     pub fn set_auto_approach(&mut self, v: bool) { self.w.auto_approach = v; }
     pub fn auto_approach(&self) -> bool { self.w.auto_approach }
     /// 부대 a..b 를 즉시 (dx, dy) 만큼 옮긴다 (병사 위치 포함). 시나리오 배치용

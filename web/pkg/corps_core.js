@@ -216,7 +216,13 @@ export class Core {
         return ret;
     }
     /**
-     * 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
+     * @returns {boolean}
+     */
+    soldier_approach() {
+        const ret = wasm.core_soldier_approach(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * @param {boolean} v
      */
     set_auto_approach(v) {
@@ -243,6 +249,14 @@ export class Core {
     soldier_noise_amp() {
         const ret = wasm.core_soldier_noise_amp(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
+     * 타겟이 있는 병사가 타겟 병사 쪽으로 걸어감 (슬롯에서 일정 거리까지). 기본 꺼짐
+     * @param {boolean} v
+     */
+    set_soldier_approach(v) {
+        wasm.core_set_soldier_approach(this.__wbg_ptr, v);
     }
     /**
      * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수

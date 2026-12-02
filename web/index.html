@@ -199,6 +199,7 @@ addEventListener('keydown', e => {
   if (e.key === 'g' || e.key === 'G') showDebug = !showDebug;
   if (e.key === 't' || e.key === 'T') showTargets = !showTargets;
   if (e.key === 'a' || e.key === 'A') core.set_auto_approach(!core.auto_approach());
+  if (e.key === 's' || e.key === 'S') core.set_soldier_approach(!core.soldier_approach());
   if (e.key === 'Escape') { selected = -1; hideMenu(); }
 });
 
@@ -213,7 +214,7 @@ function frame(t) {
   if ((hudT += dt) > 0.25) {
     hudT = 0; const tc = core.target_counts();
     hud.innerHTML = `병력 <b>${core.soldier_count().toLocaleString()}</b>명 · ${core.unit_count().toLocaleString()}부대<br>FPS ${fps.toFixed(0)} · 배율 ${zoom.toFixed(2)}x · ${LOD_NAMES[lod()]}<br>` +
-      `계산 ${simMs.toFixed(1)}ms · 그리기 ${drawMs.toFixed(1)}ms · 해상도 ${cv.width}×${cv.height} (×${dpr})<br>적군 병사 접촉 ${core.contacts().toLocaleString()}쌍<br>타겟 보유: 병사 ${tc[0].toLocaleString()} · 백 ${tc[1]} · 천 ${tc[2]} · 만 ${tc[3]} (T: 선 표시) · 자동 접근 ${core.auto_approach() ? 'ON' : 'OFF'} (A)<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
+      `계산 ${simMs.toFixed(1)}ms · 그리기 ${drawMs.toFixed(1)}ms · 해상도 ${cv.width}×${cv.height} (×${dpr})<br>적군 병사 접촉 ${core.contacts().toLocaleString()}쌍<br>타겟 보유: 병사 ${tc[0].toLocaleString()} · 백 ${tc[1]} · 천 ${tc[2]} · 만 ${tc[3]} (T: 선 표시) · 그룹 접근 ${core.auto_approach() ? 'ON' : 'OFF'} (A) · 병사 접근 ${core.soldier_approach() ? 'ON' : 'OFF'} (S)<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
       (selected >= 0 ? `<br>선택: ${selected + 1}번 부대 (${FORM_NAMES[core.unit_info(selected)[4]]})` : '');
   }
   requestAnimationFrame(frame);

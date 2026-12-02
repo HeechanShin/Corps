@@ -128,6 +128,8 @@ pub struct World {
     pub target_interval: u32,
     /// 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (기본 꺼짐: 직접 명령과 섞이지 않게)
     pub auto_approach: bool,
+    /// 타겟이 있는 병사가 타겟 병사 쪽으로 걸어감 (슬롯에서 SOLDIER_LEASH 까지만). 기본 꺼짐
+    pub soldier_approach: bool,
     frame: u64,
     pub targets: Targets,
     pub soldier_range: Vec<f32>,
@@ -181,6 +183,7 @@ impl World {
             targeting: true,
             target_interval: 6,
             auto_approach: false,
+            soldier_approach: false,
             frame: 0,
             targets: Targets::default(),
             soldier_range: Vec::with_capacity(CAP_SOLDIERS),
@@ -577,6 +580,7 @@ impl World {
         }
         self.collide(dt);
         self.follow_soldiers(dt);
+        if self.soldier_approach { self.approach_soldiers(dt); }
         // 적군 병사끼리 충돌 (병사가 슬롯을 쫓아 움직인 뒤 겹친 적군 쌍을 밀어냄)
         if self.soldier_collision {
             let mut c = std::mem::take(&mut self.collider);

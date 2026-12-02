@@ -32,9 +32,7 @@ export class Core {
   formation_slots(k: number): Float32Array;
   noise_table_ptr(): number;
   formation_radius(k: number): number;
-  /**
-   * 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
-   */
+  soldier_approach(): boolean;
   set_auto_approach(v: boolean): void;
   set_default_range(level: number, r: number): void;
   soldier_collision(): boolean;
@@ -42,6 +40,11 @@ export class Core {
    * 병사 속도 노이즈 진폭 (SOLDIER_NOISE × noise)
    */
   soldier_noise_amp(): number;
+  /**
+   * 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
+   * 타겟이 있는 병사가 타겟 병사 쪽으로 걸어감 (슬롯에서 일정 거리까지). 기본 꺼짐
+   */
+  set_soldier_approach(v: boolean): void;
   /**
    * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수
    */
@@ -143,11 +146,13 @@ export interface InitOutput {
   readonly core_set_noise: (a: number, b: number) => void;
   readonly core_set_range: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_roam: (a: number, b: number) => void;
+  readonly core_set_soldier_approach: (a: number, b: number) => void;
   readonly core_set_soldier_collision: (a: number, b: number) => void;
   readonly core_set_targeting: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
   readonly core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_sim_time: (a: number) => number;
+  readonly core_soldier_approach: (a: number) => number;
   readonly core_soldier_collision: (a: number) => number;
   readonly core_soldier_count: (a: number) => number;
   readonly core_soldier_noise_amp: (a: number) => number;

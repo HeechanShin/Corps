@@ -11,6 +11,10 @@ use crate::world::{World, G1, G2, SPEED_G1, SPEED_G2, SPEED_UNIT};
 
 /// 기본 자동공격 범위: 병사, 백부장, 천부장, 만부장
 pub const DEFAULT_RANGE: [f32; 4] = [10.0, 40.0, 150.0, 500.0];
+/// 병사 자동 접근 속도(px/초)와, 슬롯에서 벗어날 수 있는 최대 거리 (월드 단위).
+/// 병사는 슬롯으로 돌아가려는 힘(기본 약 36px/s + 거리 비례)이 있으므로, 이보다 빠르게 걸어야 앞으로 나간다.
+pub const SOLDIER_APPROACH_SPEED: f32 = 80.0;
+pub const SOLDIER_LEASH: f32 = 8.0;
 pub const LEVEL_NAMES: [&str; 4] = ["병사", "백부장", "천부장", "만부장"];
 
 #[derive(Default)]
@@ -181,6 +185,27 @@ impl World {
         }
     }
 
+    /// 병사 자동 접근: 타겟 병사가 있는 병사가 그쪽으로 걸어간다 (타겟이 없으면 가만히 있고 슬롯으로 돌아옴).
+    /// 슬롯에서 SOLDIER_LEASH 이상 벗어나 있으면 더 나가지 않고, 병사 원이 맞닿으면 멈춘다. 공격은 아직 없음.
+    pub(crate) fn approach_soldiers(&mut self, dt: f32) {
+        let n = self.soldier_count();
+        if self.targets.soldier.len() != n { return; }
+        let step = SOLDIER_APPROACH_SPEED * dt;
+        for a in 0..n {
+            let t = self.targets.soldier[a];
+            if t < 0 { continue; }
+            let b = t as usize;
+            let (ox, oy) = (self.sx[a] - self.tx[a], self.sy[a] - self.ty[a]);
+            if ox * ox + oy * oy >= SOLDIER_LEASH * SOLDIER_LEASH { continue; }   // 슬롯에서 충분히 나왔음
+            let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
+            let d = dx.hypot(dy);
+            let g = d - 2.0 * SOLDIER_R;                                           // 병사 원 사이 간격
+            if g <= 0.0 || d < 1e-4 { continue; }                                  // 이미 맞닿음
+            let m = step.min(g) / d;
+            self.sx[a] += dx * m; self.sy[a] += dy * m;
+        }
+    }
+
     /// 디버그 표시용: 위계 level(1=백부장 2=천부장 3=만부장)에서 타겟이 있는 개체의 [x0,y0,x1,y1, ...] (외곽 원 중심 → 타겟 원 중심).
     /// level 0 = 병사: 병사 위치 → 타겟 병사 위치 (최대 20,000개까지만)
     pub fn target_lines(&self, level: usize) -> Vec<f32> {
@@ -301,6 +326,42 @@ mod tests {
         w.update_targets();
         assert_eq!(w.target(3, 0), None);
         assert_eq!(w.target(3, 1), None, "섞인 군단은 타겟이 되지도 않음");
+    }
+
+    /// 병사 접근 플래그: 기본 꺼짐. 켜면 타겟이 있는 병사가 타겟 쪽으로 슬롯에서 LEASH 이내로만 걸어간다
+    #[test]
+    fn soldier_approach_is_off_by_default_and_leashed_when_on() {
+        let w0 = World::new(1);
+        assert!(!w0.soldier_approach && !w0.auto_approach, "두 접근 기능 모두 기본 꺼짐");
+        // 병사 a(부대 0) 와 b(부대 1)가 서로 타겟 범위 안: 거리 9 → 간격 7.2 ≤ 10. 모든 병사의 슬롯 = 현재 위치 (슬롯 추종으로는 안 움직임)
+        let run = |on: bool| {
+            let mut w = duel();
+            w.sx[3] = 0.0; w.sy[3] = 0.0; w.sx[100] = 9.0; w.sy[100] = 0.0;
+            for i in 0..200 { w.tx[i] = w.sx[i]; w.ty[i] = w.sy[i]; }
+            w.soldier_approach = on; w.soldier_collision = true;
+            for _ in 0..180 { w.update(1.0 / 60.0); }
+            ((w.sx[100] - w.sx[3]).hypot(w.sy[100] - w.sy[3]), w.target(0, 3))
+        };
+        let (d_off, t_off) = run(false);
+        let (d_on, _) = run(true);
+        assert_eq!(t_off, Some(100), "전제: 서로 타겟이 정해져 있음");
+        assert!((d_off - 9.0).abs() < 0.01, "꺼짐: 타겟이 있어도 움직이지 않음 ({d_off})");
+        assert!(d_on < 2.4 && d_on > 1.6, "켜짐: 병사 원이 맞닿을 때까지 다가가 멈춤 ({d_on})");
+        // 슬롯 이탈 한계: a 만 b 를 타겟으로 잡고(b 는 범위 3) 멀리 있는 b 쪽으로 걸어가도 슬롯에서 LEASH 근처까지만 나간다
+        let mut w = duel();
+        w.sx[3] = 0.0; w.sy[3] = 0.0; w.sx[100] = 25.0; w.sy[100] = 0.0;
+        for i in 0..200 { w.tx[i] = w.sx[i]; w.ty[i] = w.sy[i]; }
+        w.set_range(0, 3, 30.0); w.set_range(0, 100, 3.0);
+        w.soldier_approach = true;
+        for _ in 0..240 { w.update(1.0 / 60.0); }
+        let out = (w.sx[3] - w.tx[3]).hypot(w.sy[3] - w.ty[3]);
+        assert!(out > 3.0 && out <= SOLDIER_LEASH + SOLDIER_APPROACH_SPEED / 60.0 + 0.1, "슬롯에서 나간 거리 {out} (한계 {SOLDIER_LEASH} + 한 걸음)");   // 한계 판정이 프레임 단위라 한 걸음만큼은 넘을 수 있음
+        assert_eq!(w.target(0, 100), None);
+        // 타겟이 사라지면(적이 멀어지면) 다시 슬롯으로 돌아온다
+        w.sx[100] = 500.0; w.tx[100] = 500.0;   // 적을 멀리 보냄 (슬롯도 같이: 안 그러면 슬롯으로 되돌아옴)
+        for _ in 0..240 { w.update(1.0 / 60.0); }
+        let back = (w.sx[3] - w.tx[3]).hypot(w.sy[3] - w.ty[3]);
+        assert!(back < 0.5, "타겟을 잃으면 슬롯으로 복귀 ({back})");
     }
 
     /// 자동 접근: 두 군단이 서로를 타겟으로 잡고 다가가서 외곽 원이 맞닿으면 멈춘다. 꺼 두면 움직이지 않는다
