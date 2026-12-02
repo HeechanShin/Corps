@@ -78,7 +78,9 @@ impl Raster {
             for i in unit.first..unit.first + UNIT_SIZE {
                 if !world.alive(i) { continue; }   // 죽은 병사는 그리지 않음
                 let (px, py) = world.render_pos(i);   // 시뮬레이션 위치 + 공격/피격 떨림
-                self.stamp(((px - cam_x) * scale) as i32, ((py - cam_y) * scale) as i32, size, color);
+                // 병사 사각형은 위치를 '중심'으로 그린다 (이전에는 위치가 왼쪽 위 모서리라 검 위치와 어긋났음)
+                let half = size as f32 * 0.5;
+                self.stamp(((px - cam_x) * scale - half).round() as i32, ((py - cam_y) * scale - half).round() as i32, size, color);
             }
         }
         // 공격 막대: 휘두르는 중인 병사의 선분을 그린다 (끝에서 배경색으로 흐려짐)
@@ -117,10 +119,10 @@ mod tests {
     fn size_follows_scale_for_device_pixel_ratio() {
         let w = world_with_all_soldiers_at(10.0, 10.0);
         let mut r = Raster::new(); r.resize(64, 64);
-        r.render(&w, 0.0, 0.0, 2.5, -1, true);   // size = round(3.0) = 3, 좌상단 (25, 25)
-        for (x, y) in [(25, 25), (27, 27)] { assert_eq!(r.out[y * 64 + x], pack(PALETTE[0])); }
-        assert_eq!(r.out[28 * 64 + 28], pack(BG));
-        assert_eq!(r.out[24 * 64 + 24], pack(BG));
+        r.render(&w, 0.0, 0.0, 2.5, -1, true);   // size = round(3.0) = 3, 중심 (25, 25) → 좌상단 round(25 − 1.5) = 24
+        for (x, y) in [(24, 24), (26, 26)] { assert_eq!(r.out[y * 64 + x], pack(PALETTE[0])); }
+        assert_eq!(r.out[27 * 64 + 27], pack(BG));
+        assert_eq!(r.out[23 * 64 + 23], pack(BG));
     }
 
     #[test]
@@ -153,6 +155,37 @@ mod tests {
         w.swg_t[0] = f32::INFINITY;
         r.render(&w, 0.0, 0.0, 1.0, -1, true);
         assert_eq!(stick(&r, 22, 20), pack(BG));
+    }
+
+    /// 병사 사각형은 위치를 중심으로 그려지므로, 오른쪽/왼쪽 어느 쪽을 공격해도 검이 몸 가장자리에서 대칭으로 시작한다
+    #[test]
+    fn soldier_is_centered_on_its_position_and_the_stick_is_symmetric_left_and_right() {
+        let scale = 16.0f32;
+        let extent = |ang: f32, swing: bool| {
+            let mut w = world_with_all_soldiers_at(500.0, 500.0);
+            w.sx[0] = 20.0; w.sy[0] = 20.0;
+            if swing { w.swg_t[0] = crate::combat::SWING_T * 0.5; w.swg_a[0] = ang; }
+            let mut r = Raster::new(); r.resize(900, 700);
+            r.render(&w, 5.0, 5.0, scale, -1, true);
+            let row = ((20.0f32 - 5.0) * scale) as usize;                 // 병사 중심 높이의 화면 y
+            let (mut body, mut stick) = ((i32::MAX, i32::MIN), (i32::MAX, i32::MIN));
+            for x in 0..900i32 {
+                let p = r.out[row * 900 + x as usize];
+                if p == pack(STICK) { stick.0 = stick.0.min(x); stick.1 = stick.1.max(x); }
+                else if p == pack(PALETTE[0]) { body.0 = body.0.min(x); body.1 = body.1.max(x); }
+            }
+            (body, stick)
+        };
+        let center = (20.0 - 5.0) * scale;                                // 병사 실제 위치의 화면 x = 240
+        let (body, _) = extent(0.0, false);                               // 검 없이: 몸 사각형 자체의 범위
+        let (_, stick_r) = extent(0.0, true);
+        let (_, stick_l) = extent(std::f32::consts::PI, true);
+        let (body_r, body_l) = (body, body);
+        assert!(((body.0 + body.1) as f32 / 2.0 - center).abs() <= 1.0, "사각형 중심이 실제 위치와 같아야 함 {body:?} / {center}");
+        // 검은 몸 가장자리에서 시작: 오른쪽은 몸 오른쪽 끝 근처에서, 왼쪽은 몸 왼쪽 끝 근처에서 바깥으로 뻗는다 (같은 거리만큼 대칭)
+        let (gap_r, gap_l) = (stick_r.0 - body_r.1, body_l.0 - stick_l.1);
+        assert!(gap_r.abs() <= 2 && gap_l.abs() <= 2 && (gap_r - gap_l).abs() <= 1, "검과 몸 사이 간격 오른쪽 {gap_r} / 왼쪽 {gap_l} (대칭, 몸에 붙어야 함)");
+        assert!(stick_r.1 > body_r.1 + 20 && stick_l.0 < body_l.0 - 20, "검이 몸 밖으로 뻗음");
     }
 
     #[test]

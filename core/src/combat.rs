@@ -18,7 +18,7 @@ pub const AMP_HIT: f32 = 0.7;
 pub const SWING_T: f32 = 0.22;
 pub const SWING_ARC: f32 = 1.9;
 pub const STICK_LEN: f32 = 2.0;
-pub const STICK_START: f32 = 1.0;
+pub const STICK_START: f32 = 0.5;
 
 impl World {
     /// 타겟이 접촉 거리 안에 있고 쿨다운이 끝난 병사가 공격한다 (공격자·피격자 모두 떨림 시작)
