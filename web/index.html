@@ -202,7 +202,7 @@ function frame(t) {
   if ((hudT += dt) > 0.25) {
     hudT = 0;
     hud.innerHTML = `병력 <b>${core.soldier_count().toLocaleString()}</b>명 · ${core.unit_count().toLocaleString()}부대<br>FPS ${fps.toFixed(0)} · 배율 ${zoom.toFixed(2)}x · ${LOD_NAMES[lod()]}<br>` +
-      `계산 ${simMs.toFixed(1)}ms · 그리기 ${drawMs.toFixed(1)}ms · 해상도 ${cv.width}×${cv.height} (×${dpr})<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
+      `계산 ${simMs.toFixed(1)}ms · 그리기 ${drawMs.toFixed(1)}ms · 해상도 ${cv.width}×${cv.height} (×${dpr})<br>적군 병사 접촉 ${core.contacts().toLocaleString()}쌍<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
       (selected >= 0 ? `<br>선택: ${selected + 1}번 부대 (${FORM_NAMES[core.unit_info(selected)[4]]})` : '');
   }
   requestAnimationFrame(frame);

@@ -27,6 +27,11 @@ impl Core {
     pub fn roam(&self) -> bool { self.w.roam }
     pub fn set_cohesion(&mut self, v: bool) { self.w.cohesion = v; }
     pub fn cohesion(&self) -> bool { self.w.cohesion }
+    /// 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수
+    pub fn set_soldier_collision(&mut self, v: bool) { self.w.soldier_collision = v; }
+    pub fn soldier_collision(&self) -> bool { self.w.soldier_collision }
+    pub fn set_faction(&mut self, ui: usize, f: u8) { self.w.set_faction(ui, f); }
+    pub fn contacts(&self) -> u64 { self.w.collider.contacts }
     pub fn set_noise(&mut self, v: f32) { self.w.noise = v; }
     pub fn noise(&self) -> f32 { self.w.noise }
     pub fn set_time_scale(&mut self, v: f32) { self.w.time_scale = v; }

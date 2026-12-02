@@ -76,6 +76,13 @@ export class Core {
         return ret >>> 0;
     }
     /**
+     * @param {number} ui
+     * @param {number} f
+     */
+    set_faction(ui, f) {
+        wasm.core_set_faction(this.__wbg_ptr, ui, f);
+    }
+    /**
      * 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
      * @param {number} li
      * @returns {Float32Array}
@@ -136,6 +143,20 @@ export class Core {
     formation_radius(k) {
         const ret = wasm.core_formation_radius(this.__wbg_ptr, k);
         return ret;
+    }
+    /**
+     * @returns {boolean}
+     */
+    soldier_collision() {
+        const ret = wasm.core_soldier_collision(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수
+     * @param {boolean} v
+     */
+    set_soldier_collision(v) {
+        wasm.core_set_soldier_collision(this.__wbg_ptr, v);
     }
     /**
      * @param {number} seed
@@ -229,6 +250,13 @@ export class Core {
         return ret !== 0;
     }
     /**
+     * @returns {bigint}
+     */
+    contacts() {
+        const ret = wasm.core_contacts(this.__wbg_ptr);
+        return BigInt.asUintN(64, ret);
+    }
+    /**
      * @param {boolean} v
      */
     set_roam(v) {
@@ -319,7 +347,7 @@ export class Raster {
      * @returns {number}
      */
     out_ptr() {
-        const ret = wasm.core_sx_ptr(this.__wbg_ptr);
+        const ret = wasm.raster_out_ptr(this.__wbg_ptr);
         return ret >>> 0;
     }
 }

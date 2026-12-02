@@ -4,6 +4,7 @@ export class Core {
   free(): void;
   order_move(ui: number, x: number, y: number): void;
   unit_count(): number;
+  set_faction(ui: number, f: number): void;
   /**
    * 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
    */
@@ -15,6 +16,11 @@ export class Core {
   formation_count(): number;
   formation_slots(k: number): Float32Array;
   formation_radius(k: number): number;
+  soldier_collision(): boolean;
+  /**
+   * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수
+   */
+  set_soldier_collision(v: boolean): void;
   constructor(seed: number);
   roam(): boolean;
   /**
@@ -36,6 +42,7 @@ export class Core {
    */
   palette(): Uint8Array;
   cohesion(): boolean;
+  contacts(): bigint;
   set_roam(v: boolean): void;
   pick_unit(wx: number, wy: number, zoom: number): number;
   set_noise(v: number): void;
@@ -69,6 +76,7 @@ export interface InitOutput {
   readonly core_blobs: (a: number, b: number, c: number) => [number, number];
   readonly core_bounds: (a: number) => [number, number];
   readonly core_cohesion: (a: number) => number;
+  readonly core_contacts: (a: number) => bigint;
   readonly core_debug_groups: (a: number, b: number) => [number, number];
   readonly core_formation_count: (a: number) => number;
   readonly core_formation_radius: (a: number, b: number) => number;
@@ -81,9 +89,12 @@ export interface InitOutput {
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
   readonly core_set_cohesion: (a: number, b: number) => void;
+  readonly core_set_faction: (a: number, b: number, c: number) => void;
   readonly core_set_noise: (a: number, b: number) => void;
   readonly core_set_roam: (a: number, b: number) => void;
+  readonly core_set_soldier_collision: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
+  readonly core_soldier_collision: (a: number) => number;
   readonly core_soldier_count: (a: number) => number;
   readonly core_spawn: (a: number, b: number) => void;
   readonly core_sx_ptr: (a: number) => number;
@@ -93,9 +104,9 @@ export interface InitOutput {
   readonly core_unit_size: (a: number) => number;
   readonly core_update: (a: number, b: number) => void;
   readonly raster_new: () => number;
+  readonly raster_out_ptr: (a: number) => number;
   readonly raster_render: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
   readonly raster_resize: (a: number, b: number, c: number) => void;
-  readonly raster_out_ptr: (a: number) => number;
   readonly __wbindgen_export_0: WebAssembly.Table;
   readonly __wbindgen_free: (a: number, b: number, c: number) => void;
   readonly __wbindgen_start: () => void;

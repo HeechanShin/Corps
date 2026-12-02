@@ -1,3 +1,4 @@
+use crate::collide::SoldierCollider;
 use crate::formation::{formations, Formation, FORM_COUNT, FORM_SQUARE, UNIT_SIZE};
 use crate::rng::Rng;
 use std::cmp::Ordering;
@@ -56,6 +57,8 @@ pub struct Unit {
     pub dy: f32,
     pub face: f32,
     pub form: usize,
+    /// 진영 (병사 충돌은 서로 다른 진영 사이에서만). 기본: 만부장 단위로 번갈아 (군단 = 진영)
+    pub faction: u8,
     /// 수동 이동 명령의 목적지 (has_goal 일 때 유효). 부대는 MARCH_SPEED 로 이 지점을 향해 행군
     pub gx: f32,
     pub gy: f32,
@@ -115,6 +118,9 @@ pub struct World {
     pub cohesion: bool,
     pub time_scale: f32,
     pub noise: f32,
+    /// 적군 병사끼리 충돌 (끄면 병사 충돌 계산을 건너뜀)
+    pub soldier_collision: bool,
+    pub collider: SoldierCollider,
     time: f32,
     table: Vec<f32>,
     st2: Vec<St2>,
@@ -155,12 +161,16 @@ impl World {
             cohesion: true,
             time_scale: 1.0,
             noise: 1.0,
+            soldier_collision: true,
+            collider: SoldierCollider::default(),
             time: 0.0,
             table: (0..TABLE_N).map(|i| (i as f32 / TABLE_N as f32 * TAU).sin()).collect(),
             st2: Vec::new(),
             st1: Vec::new(),
         }
     }
+
+    pub fn set_faction(&mut self, ui: usize, f: u8) { if let Some(u) = self.units.get_mut(ui) { u.faction = f; } }
 
     pub fn soldier_count(&self) -> usize { self.sx.len() }
 
@@ -171,6 +181,7 @@ impl World {
 
     pub fn make_unit(&mut self, cx: f32, cy: f32, form: usize) -> usize {
         let first = self.sx.len();
+        let units_len = self.units.len();
         for i in 0..UNIT_SIZE {
             let s = self.forms[form].slots[i];
             self.sx.push(cx + s[0]); self.sy.push(cy + s[1]);
@@ -181,7 +192,7 @@ impl World {
             self.ph.push(ph);
         }
         self.units.push(Unit {
-            first, cx, cy, dx: cx, dy: cy, face: 0.0, form, gx: cx, gy: cy, has_goal: false, detached: false, gprev: f32::MAX, gstuck: 0.0,
+            first, cx, cy, dx: cx, dy: cy, face: 0.0, form, faction: ((units_len / G2) % 2) as u8, gx: cx, gy: cy, has_goal: false, detached: false, gprev: f32::MAX, gstuck: 0.0,
             has_wo: false, sm: 1.0, stm: 1.0, snt: 0.0, wo: [0.0; 2], wt: 0.0, rt: 0.0, lx: cx, ly: cy,
         });
         self.units.len() - 1
@@ -524,6 +535,12 @@ impl World {
             let v = d.min(step * sph[i] * 0.6 * m + d * (2.4 * dt * m).min(1.0));
             sx[i] += ddx / d * v;
             sy[i] += ddy / d * v;
+        }
+        // 적군 병사끼리 충돌 (병사가 슬롯을 쫓아 움직인 뒤 겹친 적군 쌍을 밀어냄)
+        if self.soldier_collision {
+            let mut c = std::mem::take(&mut self.collider);
+            c.run(self, true);
+            self.collider = c;
         }
     }
 
