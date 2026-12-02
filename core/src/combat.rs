@@ -17,7 +17,7 @@ pub const AMP_HIT: f32 = 0.7;
 /// 공격 막대: 휘두르는 시간(초), 휘두르는 각도 폭(rad, 약 110°), 막대 길이와 시작 거리(병사 중심에서, 월드 단위)
 pub const SWING_T: f32 = 0.22;
 pub const SWING_ARC: f32 = 1.9;
-pub const STICK_LEN: f32 = 3.2;
+pub const STICK_LEN: f32 = 2.0;
 pub const STICK_START: f32 = 1.0;
 
 impl World {

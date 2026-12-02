@@ -82,7 +82,7 @@ impl Raster {
             }
         }
         // 공격 막대: 휘두르는 중인 병사의 선분을 그린다 (끝에서 배경색으로 흐려짐)
-        let thick = ((scale * 0.35).round() as i32).max(1);
+        let thick = ((scale * 0.15).round() as i32).max(1);   // 가는 검: 배율에 비례하되 최소 1픽셀
         for i in 0..world.soldier_count() {
             if !world.alive(i) { continue; }
             let Some((x0, y0, x1, y1, fade)) = world.swing_segment(i) else { continue };
@@ -142,17 +142,17 @@ mod tests {
         let mut r = Raster::new(); r.resize(64, 64);
         r.render(&w, 0.0, 0.0, 1.0, -1, true);
         let stick = |r: &Raster, x: usize, y: usize| r.out[y * 64 + x];
-        assert_eq!(stick(&r, 23, 20), pack(STICK), "막대가 +x 방향으로 그려짐 (병사 중심에서 1.0~4.2 떨어진 곳)");
+        assert_eq!(stick(&r, 22, 20), pack(STICK), "막대가 +x 방향으로 그려짐 (병사 중심에서 1.0~3.0 떨어진 곳)");
         assert_eq!(stick(&r, 10, 20), pack(BG), "반대쪽에는 없음");
         // 끝(fade=1)에는 배경색과 같아져 사라짐
         w.swg_t[0] = crate::combat::SWING_T * 0.9999;
         r.render(&w, 0.0, 0.0, 1.0, -1, true);
-        let c = stick(&r, 23, 20);
+        let c = stick(&r, 22, 20);
         assert!(c == pack(BG) || (c & 255) < 0x30 + 0x12, "끝에서는 배경에 가깝게 흐려짐 {c:#x}");
         // 휘두르지 않으면 안 그려짐
         w.swg_t[0] = f32::INFINITY;
         r.render(&w, 0.0, 0.0, 1.0, -1, true);
-        assert_eq!(stick(&r, 23, 20), pack(BG));
+        assert_eq!(stick(&r, 22, 20), pack(BG));
     }
 
     #[test]
