@@ -193,18 +193,20 @@ impl World {
                     let t = t as usize;
                     let (he, ht) = (hl[e], hl[t]);
                     if he.2 < 0.0 || ht.2 < 0.0 { continue; }
-                    let g = if lvl == 0 { gap(he, ht) } else {
+                    // 접근 방향의 기준점: 부대는 자기 외곽 원 중심 → 타겟 중심. 그룹·군단은 **가장 가까운 하위 단위 쌍**(내 앞줄 → 적 앞줄)의 중심.
+                    // (흩어진 부대 때문에 커진 외곽 원의 중심을 향하면, 겹쳐 있는 두 그룹이 서로의 어긋난 중심을 쫓아 끝없이 같은 방향으로 이동한다)
+                    let (g, from, to) = if lvl == 0 { (gap(he, ht), (he.0, he.1), (ht.0, ht.1)) } else {
                         let ch = &self.collider.h[lvl - 1];
-                        let mut best = f32::INFINITY;
+                        let mut best = (f32::INFINITY, (he.0, he.1), (ht.0, ht.1));
                         for p in e * 10..((e + 1) * 10).min(ch.len()) { for q in t * 10..((t + 1) * 10).min(ch.len()) {
-                            if ch[p].2 >= 0.0 && ch[q].2 >= 0.0 { best = best.min(gap(ch[p], ch[q])); }
+                            if ch[p].2 >= 0.0 && ch[q].2 >= 0.0 { let gg = gap(ch[p], ch[q]); if gg < best.0 { best = (gg, (ch[p].0, ch[p].1), (ch[q].0, ch[q].1)); } }
                         } }
                         best
                     };
-                    let (dx, dy) = (ht.0 - he.0, ht.1 - he.1);
+                    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
                     let d = dx.hypot(dy);
                     // 장애물에 가로막혀 직선으로 갈 수 없으면 흐름장 방향으로 돌아서 접근 (그 위계가 지날 수 있는 길로)
-                    let flow = if g > 0.0 && self.use_flow { self.pathing.direction(&self.terrain, lvl + 1, he.0, he.1, ht.0, ht.1) } else { None };
+                    let flow = if g > 0.0 && self.use_flow { self.pathing.direction(&self.terrain, lvl + 1, from.0, from.1, to.0, to.1) } else { None };
                     if let Some((ux, uy, _, false)) = flow { eng[lvl][e] = Some((ux * ratio[lvl], uy * ratio[lvl])); continue; }
                     // 부대(백) 단위는 병사들이 실제로 맞붙었을 때(타겟과 10px 안으로 붙은 병사가 8명 이상) 멈춘다. 외곽 원이 닿았다고 멈추면
                     // 횡대처럼 넓은 대형은 원만 닿고 병사끼리는 100px 넘게 떨어진 채 서로 못 치는 교착이 생긴다.
