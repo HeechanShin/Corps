@@ -1,6 +1,7 @@
 //! 웹(wasm-bindgen) 셸. 코어 로직은 전혀 포함하지 않고 World를 JS에 노출만 한다.
 //! 병사 위치는 복사 없이 wasm 메모리를 직접 Float32Array로 읽는다 (sx_ptr/sy_ptr).
 use crate::formation::{FORM_COUNT, UNIT_SIZE};
+use crate::raster::{Raster as Rast, PALETTE};
 use crate::world::World;
 use wasm_bindgen::prelude::*;
 
@@ -43,6 +44,8 @@ impl Core {
         let u = &self.w.units[ui];
         vec![u.cx, u.cy, u.dx, u.dy, u.form as f32, u.face]
     }
+    /// 부대 색 팔레트 (RGB 6색 = 18바이트)
+    pub fn palette(&self) -> Vec<u8> { PALETTE.iter().flat_map(|c| *c).collect() }
     pub fn formation_count(&self) -> usize { FORM_COUNT }
     pub fn formation_radius(&self, k: usize) -> f32 { self.w.forms[k].radius }
     pub fn formation_slots(&self, k: usize) -> Vec<f32> { self.w.forms[k].slots.iter().flat_map(|s| *s).collect() }
@@ -54,5 +57,21 @@ impl Core {
     /// 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
     pub fn debug_groups(&self, li: usize) -> Vec<f32> {
         self.w.build_groups(li).iter().flat_map(|g| [g.x, g.y, g.r]).collect()
+    }
+}
+
+/// 소프트웨어 래스터라이저 (밀도 누적 안티앨리어싱). 결과 버퍼는 out_ptr()로 wasm 메모리에서 직접 읽는다.
+#[wasm_bindgen]
+pub struct Raster { r: Rast }
+
+#[wasm_bindgen]
+impl Raster {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Raster { Raster { r: Rast::new() } }
+    pub fn resize(&mut self, w: usize, h: usize) { self.r.resize(w, h); }
+    pub fn out_ptr(&self) -> *const u8 { self.r.out.as_ptr() as *const u8 }
+    /// scale = 줌 × devicePixelRatio (월드 1단위당 기기 픽셀)
+    pub fn render(&mut self, core: &Core, cam_x: f32, cam_y: f32, scale: f32, selected: i32, soldiers: bool) {
+        self.r.render(&core.w, cam_x, cam_y, scale, selected, soldiers);
     }
 }

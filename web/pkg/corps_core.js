@@ -32,6 +32,17 @@ function getArrayF32FromWasm0(ptr, len) {
     return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
 }
 
+function getArrayU8FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
+}
+
+function _assertClass(instance, klass) {
+    if (!(instance instanceof klass)) {
+        throw new Error(`expected instance of ${klass.name}`);
+    }
+}
+
 const CoreFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_core_free(ptr >>> 0, 1));
@@ -201,6 +212,16 @@ export class Core {
         wasm.core_update(this.__wbg_ptr, dt);
     }
     /**
+     * 부대 색 팔레트 (RGB 6색 = 18바이트)
+     * @returns {Uint8Array}
+     */
+    palette() {
+        const ret = wasm.core_palette(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
      * @returns {boolean}
      */
     cohesion() {
@@ -245,6 +266,60 @@ export class Core {
      */
     unit_size() {
         const ret = wasm.core_unit_size(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+}
+
+const RasterFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_raster_free(ptr >>> 0, 1));
+/**
+ * 소프트웨어 래스터라이저 (밀도 누적 안티앨리어싱). 결과 버퍼는 out_ptr()로 wasm 메모리에서 직접 읽는다.
+ */
+export class Raster {
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        RasterFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_raster_free(ptr, 0);
+    }
+    constructor() {
+        const ret = wasm.raster_new();
+        this.__wbg_ptr = ret >>> 0;
+        RasterFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * scale = 줌 × devicePixelRatio (월드 1단위당 기기 픽셀)
+     * @param {Core} core
+     * @param {number} cam_x
+     * @param {number} cam_y
+     * @param {number} scale
+     * @param {number} selected
+     * @param {boolean} soldiers
+     */
+    render(core, cam_x, cam_y, scale, selected, soldiers) {
+        _assertClass(core, Core);
+        wasm.raster_render(this.__wbg_ptr, core.__wbg_ptr, cam_x, cam_y, scale, selected, soldiers);
+    }
+    /**
+     * @param {number} w
+     * @param {number} h
+     */
+    resize(w, h) {
+        wasm.raster_resize(this.__wbg_ptr, w, h);
+    }
+    /**
+     * @returns {number}
+     */
+    out_ptr() {
+        const ret = wasm.core_sy_ptr(this.__wbg_ptr);
         return ret >>> 0;
     }
 }

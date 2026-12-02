@@ -6,7 +6,8 @@
 ```
 core/   Rust 시뮬레이션 코어 (플랫폼 무관: 병사 SoA 데이터, 진형, 계층 충돌, 응집력, 자유 이동, LOD 요약)
   src/world.rs      핵심 로직 + 테스트
-  src/wasm.rs       웹용 wasm-bindgen 셸 (로직 없음, World 노출만)
+  src/raster.rs     밀도 누적 안티앨리어싱 래스터라이저 (병사 그리기, 플랫폼 무관)
+  src/wasm.rs       웹용 wasm-bindgen 셸 (로직 없음, 코어/래스터 노출만)
   examples/bench.rs 네이티브 벤치
 web/    웹 셸 (렌더링/입력/UI만)
   index.html        Rust 코어(wasm)를 호출하는 화면  ← 현재 버전

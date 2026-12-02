@@ -6,6 +6,7 @@
 <title>Corps - 병력 운용 (Rust 코어)</title>
 <style>
   html,body{margin:0;height:100%;background:#12151a;overflow:hidden;font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:#e8d9a8;user-select:none}
+  #c{image-rendering:auto}
   canvas{display:block;position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:none}
   #hud{position:absolute;left:8px;top:8px;padding:8px 12px;font-size:13px;line-height:1.6;background:rgba(18,21,26,.8);border:2px solid #8a6a32;pointer-events:none}
   #tools{position:absolute;right:8px;top:8px;display:flex;gap:6px}
@@ -38,13 +39,14 @@
 <div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 스페이스: 자유 이동 on/off · 휠: 확대/축소 · G: 충돌 범위 (청록=백부장 / 녹색=천부장 / 적색=만부장) · C: 응집력 · N: 속도 노이즈</div>
 <div id="err"></div>
 <script type="module">
-import init, {Core} from './pkg/corps_core.js';
+import init, {Core, Raster} from './pkg/corps_core.js';
 
 /* 시뮬레이션은 전부 Rust 코어(wasm)에서 계산한다. 이 파일은 렌더링/입력/UI만 담당. */
-let wasm, core;
+let wasm, core, raster;
 try {
   wasm = await init();
   core = new Core(1);
+  raster = new Raster();
 } catch (e) {
   const el = document.getElementById('err');
   el.style.display = 'flex';
@@ -54,13 +56,17 @@ try {
 
 const UNIT = core.unit_size();
 const FORM_NAMES = ['횡대', '종대', '방진', '쐐기', '원진', '산개'];
-const COLORS = [0xff4aa0ff, 0xff5ac8e8, 0xff7ad06a, 0xffd0b04a, 0xffe07a7a, 0xffc88ae8]; // ABGR
-const cssColor = c => `rgb(${c & 255},${(c >> 8) & 255},${(c >> 16) & 255})`;
+const PAL = core.palette();   // 팔레트는 코어(래스터라이저)와 공유
+const COLORS = Array.from({length: 6}, (_, i) => `rgb(${PAL[i * 3]},${PAL[i * 3 + 1]},${PAL[i * 3 + 2]})`);
 const LEVEL_COLORS = ['#5ac8e8', '#7ad06a', '#e07a7a'];
 
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
-let W = 0, H = 0, img, buf32;
-function resize() { W = cv.width = innerWidth; H = cv.height = innerHeight; img = ctx.createImageData(W, H); buf32 = new Uint32Array(img.data.buffer); }
+let W = 0, H = 0, dpr = 1;   // W,H = CSS 픽셀, 캔버스 실제 크기 = W·dpr × H·dpr
+function resize() {
+  dpr = window.devicePixelRatio || 1; W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  raster.resize(cv.width, cv.height);
+}
 addEventListener('resize', resize); resize();
 
 /* ---------- 카메라 ---------- */
@@ -80,31 +86,13 @@ const LOD_NAMES = ['백 단위 보기: 병사 개별 표시', '천 단위 보기
 const lod = () => zoom >= LOD_AT[0] ? 0 : zoom >= LOD_AT[1] ? 1 : 2;
 
 /* ---------- 렌더 ---------- */
-const BG = 0xff1a1712, GRID = 0xff221f19;
-function drawSoldiers() {
-  const n = core.soldier_count();
-  const sx = new Float32Array(wasm.memory.buffer, core.sx_ptr(), n);   // 복사 없이 wasm 메모리 직접 읽기
-  const sy = new Float32Array(wasm.memory.buffer, core.sy_ptr(), n);
-  const size = Math.max(1, Math.round(zoom * 1.2));
-  const units = core.unit_count();
-  for (let u = 0; u < units; u++) {
-    const col = u === selected ? 0xffffffff : COLORS[Math.floor(u / 10) % 6];
-    const end = (u + 1) * UNIT;
-    for (let i = u * UNIT; i < end; i++) {
-      const px = ((sx[i] - camX) * zoom) | 0, py = ((sy[i] - camY) * zoom) | 0;
-      if (px < 0 || py < 0 || px + size > W || py + size > H) continue;
-      if (size === 1) buf32[py * W + px] = col;
-      else for (let yy = 0; yy < size; yy++) { const o = (py + yy) * W + px; for (let xx = 0; xx < size; xx++) buf32[o + xx] = col; }
-    }
-  }
-}
 function drawBlobs(l) {
   const b = core.blobs(l, selected);
   ctx.lineWidth = 1; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (let k = 0; k < b.length; k += 6) {
     const [x, y] = toScreen(b[k], b[k + 1]), r = Math.max(2, b[k + 2] * zoom);
     if (x + r < 0 || y + r < 0 || x - r > W || y - r > H) continue;
-    ctx.fillStyle = cssColor(COLORS[b[k + 4]]); ctx.globalAlpha = l === 1 ? 0.75 : 0.6;
+    ctx.fillStyle = COLORS[b[k + 4]]; ctx.globalAlpha = l === 1 ? 0.75 : 0.6;
     ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
     ctx.globalAlpha = 1; ctx.strokeStyle = b[k + 5] ? '#fff' : 'rgba(0,0,0,.55)'; ctx.stroke();
     if (l === 2 && r > 16) {
@@ -114,13 +102,13 @@ function drawBlobs(l) {
   }
 }
 function render() {
-  buf32.fill(BG);
-  const g = 500;
-  for (let gx = Math.ceil(camX / g) * g; gx < camX + W / zoom; gx += g) { const px = ((gx - camX) * zoom) | 0; if (px >= 0 && px < W) for (let y = 0; y < H; y++) buf32[y * W + px] = GRID; }
-  for (let gy = Math.ceil(camY / g) * g; gy < camY + H / zoom; gy += g) { const py = ((gy - camY) * zoom) | 0; if (py >= 0 && py < H) buf32.fill(GRID, py * W, py * W + W); }
   const l = lod();
-  if (l === 0) drawSoldiers();
-  ctx.putImageData(img, 0, 0);
+  // 배경·격자·병사(밀도 누적 안티앨리어싱)는 Rust 래스터라이저가 기기 해상도로 그린다
+  raster.render(core, camX, camY, zoom * dpr, selected, l === 0);
+  const view = new Uint8ClampedArray(wasm.memory.buffer, raster.out_ptr(), cv.width * cv.height * 4);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.putImageData(new ImageData(view, cv.width, cv.height), 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);   // 이후 오버레이(덩어리·선택·디버그)는 CSS 픽셀 좌표
   if (l > 0) drawBlobs(l);
 
   if (showDebug) {
@@ -214,7 +202,7 @@ function frame(t) {
   if ((hudT += dt) > 0.25) {
     hudT = 0;
     hud.innerHTML = `병력 <b>${core.soldier_count().toLocaleString()}</b>명 · ${core.unit_count().toLocaleString()}부대<br>FPS ${fps.toFixed(0)} · 배율 ${zoom.toFixed(2)}x · ${LOD_NAMES[lod()]}<br>` +
-      `계산(Rust) ${simMs.toFixed(1)}ms · 그리기(JS) ${drawMs.toFixed(1)}ms<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
+      `계산 ${simMs.toFixed(1)}ms · 그리기 ${drawMs.toFixed(1)}ms · 해상도 ${cv.width}×${cv.height} (×${dpr})<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
       (selected >= 0 ? `<br>선택: ${selected + 1}번 부대 (${FORM_NAMES[core.unit_info(selected)[4]]})` : '');
   }
   requestAnimationFrame(frame);

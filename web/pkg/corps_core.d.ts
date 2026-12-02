@@ -31,6 +31,10 @@ export class Core {
   sx_ptr(): number;
   sy_ptr(): number;
   update(dt: number): void;
+  /**
+   * 부대 색 팔레트 (RGB 6색 = 18바이트)
+   */
+  palette(): Uint8Array;
   cohesion(): boolean;
   set_roam(v: boolean): void;
   pick_unit(wx: number, wy: number, zoom: number): number;
@@ -41,12 +45,26 @@ export class Core {
   unit_info(ui: number): Float32Array;
   unit_size(): number;
 }
+/**
+ * 소프트웨어 래스터라이저 (밀도 누적 안티앨리어싱). 결과 버퍼는 out_ptr()로 wasm 메모리에서 직접 읽는다.
+ */
+export class Raster {
+  free(): void;
+  constructor();
+  /**
+   * scale = 줌 × devicePixelRatio (월드 1단위당 기기 픽셀)
+   */
+  render(core: Core, cam_x: number, cam_y: number, scale: number, selected: number, soldiers: boolean): void;
+  resize(w: number, h: number): void;
+  out_ptr(): number;
+}
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
   readonly memory: WebAssembly.Memory;
   readonly __wbg_core_free: (a: number, b: number) => void;
+  readonly __wbg_raster_free: (a: number, b: number) => void;
   readonly core_apply_formation: (a: number, b: number, c: number) => void;
   readonly core_blobs: (a: number, b: number, c: number) => [number, number];
   readonly core_bounds: (a: number) => [number, number];
@@ -58,6 +76,7 @@ export interface InitOutput {
   readonly core_new: (a: number) => number;
   readonly core_noise: (a: number) => number;
   readonly core_order_move: (a: number, b: number, c: number, d: number) => void;
+  readonly core_palette: (a: number) => [number, number];
   readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
@@ -73,6 +92,10 @@ export interface InitOutput {
   readonly core_unit_info: (a: number, b: number) => [number, number];
   readonly core_unit_size: (a: number) => number;
   readonly core_update: (a: number, b: number) => void;
+  readonly raster_new: () => number;
+  readonly raster_render: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+  readonly raster_resize: (a: number, b: number, c: number) => void;
+  readonly raster_out_ptr: (a: number) => number;
   readonly __wbindgen_export_0: WebAssembly.Table;
   readonly __wbindgen_free: (a: number, b: number, c: number) => void;
   readonly __wbindgen_start: () => void;

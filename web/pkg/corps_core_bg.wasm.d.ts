@@ -2,6 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const __wbg_core_free: (a: number, b: number) => void;
+export const __wbg_raster_free: (a: number, b: number) => void;
 export const core_apply_formation: (a: number, b: number, c: number) => void;
 export const core_blobs: (a: number, b: number, c: number) => [number, number];
 export const core_bounds: (a: number) => [number, number];
@@ -13,6 +14,7 @@ export const core_formation_slots: (a: number, b: number) => [number, number];
 export const core_new: (a: number) => number;
 export const core_noise: (a: number) => number;
 export const core_order_move: (a: number, b: number, c: number, d: number) => void;
+export const core_palette: (a: number) => [number, number];
 export const core_pick_unit: (a: number, b: number, c: number, d: number) => number;
 export const core_reset: (a: number) => void;
 export const core_roam: (a: number) => number;
@@ -28,6 +30,10 @@ export const core_unit_count: (a: number) => number;
 export const core_unit_info: (a: number, b: number) => [number, number];
 export const core_unit_size: (a: number) => number;
 export const core_update: (a: number, b: number) => void;
+export const raster_new: () => number;
+export const raster_render: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+export const raster_resize: (a: number, b: number, c: number) => void;
+export const raster_out_ptr: (a: number) => number;
 export const __wbindgen_export_0: WebAssembly.Table;
 export const __wbindgen_free: (a: number, b: number, c: number) => void;
 export const __wbindgen_start: () => void;
