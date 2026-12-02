@@ -35,6 +35,7 @@ export class Core {
    */
   shift_units(a: number, b: number, dx: number, dy: number): void;
   soldier_run(): boolean;
+  corps_active(corps: number): number;
   /**
    * 지금까지 입힌 피해 합계
    */
@@ -60,6 +61,10 @@ export class Core {
    */
   attacks_total(): number;
   auto_approach(): boolean;
+  /**
+   * 후퇴 중이라 싸우지 않는 병사 수 / 전투 가능한 병사 수
+   */
+  corps_retired(corps: number): number;
   set_cmd_leash(v: number): void;
   /**
    * 공격 명령 중인 부대의 병사가 타겟을 찾는 범위 / 슬롯에서 벗어날 수 있는 최대 거리
@@ -220,7 +225,7 @@ export class Core {
   pick_unit(wx: number, wy: number, zoom: number): number;
   static plan_name(id: number): string;
   /**
-   * 수칙 발동 횟수 [부대 후퇴, 그룹 후퇴, 교대, 지원]
+   * 수칙 발동 횟수 [부대 후퇴, 그룹 후퇴, 교대, 지원, 부대 복귀, 그룹 복귀]
    */
   roe_stats(): Uint32Array;
   /**
@@ -275,7 +280,9 @@ export interface InitOutput {
   readonly core_cohesion: (a: number) => number;
   readonly core_color_by_faction: (a: number) => number;
   readonly core_contacts: (a: number) => bigint;
+  readonly core_corps_active: (a: number, b: number) => number;
   readonly core_corps_alive: (a: number, b: number) => number;
+  readonly core_corps_retired: (a: number, b: number) => number;
   readonly core_damage_total: (a: number) => number;
   readonly core_death: (a: number) => number;
   readonly core_deaths_total: (a: number) => number;

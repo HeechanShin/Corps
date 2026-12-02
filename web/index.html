@@ -263,7 +263,11 @@ document.getElementById('duelGo').onclick = () => {
 };
 setInterval(() => {
   const a = core.corps_alive(0), b = core.corps_alive(1);
-  if (core.unit_count() >= 200) document.getElementById('duelInfo').textContent = `생존 주황 ${a.toLocaleString()} · 청색 ${b.toLocaleString()}${a === 0 || b === 0 ? ' — 종료' : ''}` + (() => { const s = core.roe_stats(); return s.some(v => v) ? ` · 수칙 발동: 부대후퇴 ${s[0]} 그룹후퇴 ${s[1]} 교대 ${s[2]} 지원 ${s[3]}` : ''; })();
+  if (core.unit_count() >= 200) {
+    const r0 = core.corps_retired(0), r1 = core.corps_retired(1), s = core.roe_stats();
+    document.getElementById('duelInfo').innerHTML = `생존 주황 ${a.toLocaleString()}${r0 ? ` (후퇴 중 ${r0.toLocaleString()})` : ''} · 청색 ${b.toLocaleString()}${r1 ? ` (후퇴 중 ${r1.toLocaleString()})` : ''}${a === 0 || b === 0 ? ' — 종료' : ''}`
+      + (s.some(v => v) ? `<br>수칙 발동: 부대후퇴 ${s[0]} 그룹후퇴 ${s[1]} 교대 ${s[2]} 지원 ${s[3]} · 복귀 부대 ${s[4]} 그룹 ${s[5]}` : '');
+  }
 }, 500);
 document.getElementById('reset').onclick = () => { core.reset(); selected = -1; hideMenu(); core.spawn(40); fitCamera(); };
 addEventListener('keydown', e => {

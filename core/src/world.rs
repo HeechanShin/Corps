@@ -153,8 +153,8 @@ pub struct World {
     pub retired_u: Vec<bool>,
     pub retired_g1: Vec<bool>,
     pub(crate) roe_clock: f32,
-    /// 수칙 발동 횟수: [부대 후퇴, 그룹 후퇴, 교대, 지원]
-    pub roe_stats: [u32; 4],
+    /// 수칙 발동 횟수: [부대 후퇴, 그룹 후퇴, 교대, 지원, 부대 복귀, 그룹 복귀]
+    pub roe_stats: [u32; 6],
     pub(crate) yielded: Vec<bool>,
     pub forms: Vec<Formation>,
     rng: Rng,
@@ -276,7 +276,7 @@ impl World {
             tac: Vec::new(),
             tac_clock: 0.0,
             attack_buf: Vec::new(),
-            roe0: Vec::new(), roe1: Vec::new(), retired_u: Vec::new(), retired_g1: Vec::new(), roe_clock: 0.0, roe_stats: [0; 4],
+            roe0: Vec::new(), roe1: Vec::new(), retired_u: Vec::new(), retired_g1: Vec::new(), roe_clock: 0.0, roe_stats: [0; 6],
             yielded: Vec::new(),
             forms: formations(),
             rng: Rng::new(seed),
@@ -357,7 +357,7 @@ impl World {
         self.targets = Targets::default();
         self.units.clear(); self.st1.clear(); self.st2.clear();
         self.tac.clear(); self.tac_clock = 0.0;
-        self.roe0.clear(); self.roe1.clear(); self.retired_u.clear(); self.retired_g1.clear(); self.roe_clock = 0.0; self.roe_stats = [0; 4];
+        self.roe0.clear(); self.roe1.clear(); self.retired_u.clear(); self.retired_g1.clear(); self.roe_clock = 0.0; self.roe_stats = [0; 6];
         for o in &mut self.orders { o.clear(); }
         self.g1_detached.clear();
     }

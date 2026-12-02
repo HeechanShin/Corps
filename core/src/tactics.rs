@@ -170,32 +170,38 @@ impl World {
         (a..b).map(|u| self.unit_alive[u]).sum::<u32>() as f32 / tot
     }
 
-    /// 군단 크기: 부대 위치의 평균 제곱 거리(rms)로 잰 반지름. 흩어진 몇 개 부대에 휘둘리지 않는다
-    fn corps_radius(&self, m: usize) -> f32 {
+    /// 군단 m 의 **본대**: 후퇴 중이거나 따로 떨어져 나간 부대·그룹을 뺀 전투 가능 부대들의 중심과 크기(rms 반지름).
+    /// (전체 평균을 쓰면 후퇴·산개한 부대가 중심을 끌고 가서, 상대가 그 평균을 쫓아 전투가 엉뚱한 곳으로 표류한다)
+    /// 전투 가능 부대가 하나도 없으면 살아 있는 전 부대로 계산한다.
+    pub fn main_body(&self, m: usize) -> Option<((f32, f32), f32)> {
         let (a, b) = self.node_range(2, m);
-        let Some(c) = self.group_center(a, b) else { return 0.0 };
-        let (mut s, mut n) = (0.0f32, 0u32);
-        for u in a..b { if self.unit_alive[u] > 0 { s += (self.units[u].dx - c.0).powi(2) + (self.units[u].dy - c.1).powi(2); n += 1; } }
-        1.6 * (s / n.max(1) as f32).sqrt() + 50.0
+        let active = |u: usize| self.unit_alive[u] > 0 && !self.retired_u.get(u).copied().unwrap_or(false) && !self.retired_g1.get(u / G1).copied().unwrap_or(false);
+        let mut us: Vec<usize> = (a..b).filter(|&u| active(u)).collect();
+        if us.is_empty() { us = (a..b).filter(|&u| self.unit_alive[u] > 0).collect(); }
+        if us.is_empty() { return None; }
+        let n = us.len() as f32;
+        let c = (us.iter().map(|&u| self.units[u].dx).sum::<f32>() / n, us.iter().map(|&u| self.units[u].dy).sum::<f32>() / n);
+        let s: f32 = us.iter().map(|&u| (self.units[u].dx - c.0).powi(2) + (self.units[u].dy - c.1).powi(2)).sum();
+        Some((c, 1.6 * (s / n).sqrt() + 50.0))
     }
 
     fn tactic_tick(&mut self, m: usize, st: &mut TacState) {
         let (a, b) = self.node_range(2, m);
         if a >= b || self.corps_alive(m) == 0 { return; }
-        let Some(oc) = self.group_center(a, b) else { return };
+        let Some((oc, ro)) = self.main_body(m) else { return };
         let fac = self.units[a].faction;
         // 가장 가까운 적 군단
         let mut enemy: Option<(usize, (f32, f32), f32)> = None;
         for m2 in 0..self.orders[2].len() {
             if m2 == m || self.corps_alive(m2) == 0 { continue; }
-            let (a2, b2) = self.node_range(2, m2);
+            let (a2, _) = self.node_range(2, m2);
             if self.units[a2].faction == fac { continue; }
-            let Some(c2) = self.group_center(a2, b2) else { continue };
+            let Some((c2, _)) = self.main_body(m2) else { continue };
             let d = (c2.0 - oc.0).hypot(c2.1 - oc.1);
             if enemy.map_or(true, |e| d < e.2) { enemy = Some((m2, c2, d)); }
         }
         let Some((m2, ec, d)) = enemy else { return };
-        let (re, ro) = (self.corps_radius(m2), self.corps_radius(m));
+        let re = self.main_body(m2).map_or(0.0, |x| x.1);
         let gap = d - re - ro;
         let (ux, uy) = if d > 1.0 { ((ec.0 - oc.0) / d, (ec.1 - oc.1) / d) } else { (1.0, 0.0) };
         let (px, py) = (-uy, ux);

@@ -19,8 +19,12 @@ pub struct Roe0 {
     prev_form: u8,
     in_contact: bool,
     idle: f32,
+    /// 후퇴 기준에 곱하는 배율: 재집결해 복귀할 때마다 절반이 된다 (복귀하자마자 다시 후퇴하는 왕복 방지)
+    scale: f32,
+    rally_t: f32,
+    home: (f32, f32),   // 후퇴할 때 그룹 중심에 대한 자기 위치 (복귀할 자리)
 }
-impl Default for Roe0 { fn default() -> Self { Roe0 { retreat_ratio: 0.0, rotate_ratio: 0.0, contact_form: -1, prev_form: 0, in_contact: false, idle: 0.0 } } }
+impl Default for Roe0 { fn default() -> Self { Roe0 { retreat_ratio: 0.0, rotate_ratio: 0.0, contact_form: -1, prev_form: 0, in_contact: false, idle: 0.0, scale: 1.0, rally_t: 0.0, home: (0.0, 0.0) } } }
 
 #[derive(Clone, Copy)]
 pub struct Roe1 {
@@ -30,10 +34,15 @@ pub struct Roe1 {
     pub support_range: f32,
     cd: f32,
     rot_cd: f32,
+    scale: f32,
+    rally_t: f32,
 }
-impl Default for Roe1 { fn default() -> Self { Roe1 { retreat_ratio: -1.0, support_range: 0.0, cd: 0.0, rot_cd: 0.0 } } }
+impl Default for Roe1 { fn default() -> Self { Roe1 { retreat_ratio: -1.0, support_range: 0.0, cd: 0.0, rot_cd: 0.0, scale: 1.0, rally_t: 0.0 } } }
 
 const TICK: f32 = 0.5;
+/// 후퇴해서 집결지에 도착한 뒤 전열로 복귀하기까지 기다리는 시간(초): 그룹 / 부대
+const RALLY_GROUP: f32 = 10.0;
+const RALLY_UNIT: f32 = 8.0;
 const FORM_COLUMN: usize = 1;
 
 impl World {
@@ -84,6 +93,28 @@ impl World {
         if h.2 < 0.0 { None } else { Some((h.0, h.1)) }
     }
 
+    /// 군단의 후방 집결지: 후퇴하는 그룹 k 를 제외한 본대 중심에서 적 반대쪽으로 900px, 그룹 번호별로 옆으로 나란히 (모두 한곳으로 모인다)
+    fn rally_point(&self, k: usize, e: (f32, f32)) -> Option<(f32, f32)> {
+        let m = k * G1 / G2;
+        let (a, b) = self.node_range(2, m);
+        let us: Vec<usize> = (a..b).filter(|&u| self.unit_alive[u] > 0 && !self.retired_u[u] && !self.retired_g1[u / G1] && u / G1 != k).collect();
+        if us.is_empty() { return None; }
+        let n = us.len() as f32;
+        let c = (us.iter().map(|&u| self.units[u].dx).sum::<f32>() / n, us.iter().map(|&u| self.units[u].dy).sum::<f32>() / n);
+        let (dx, dy) = (c.0 - e.0, c.1 - e.1);
+        let d = dx.hypot(dy).max(1.0);
+        let (ux, uy) = (dx / d, dy / d);
+        let lat = ((k % (G2 / G1)) as f32 - 4.5) * 140.0;
+        Some((c.0 + ux * 900.0 - uy * lat, c.1 + uy * 900.0 + ux * lat))
+    }
+
+    /// 후퇴 중이라 싸우지 않는 군단 m 의 병사 수 / 전투 가능한 병사 수
+    pub fn corps_retired(&self, m: usize) -> u32 {
+        let (a, b) = self.node_range(2, m);
+        (a..b).filter(|&u| self.retired_u.get(u).copied().unwrap_or(false) || self.retired_g1.get(u / G1).copied().unwrap_or(false)).map(|u| self.unit_alive[u]).sum()
+    }
+    pub fn corps_active(&self, m: usize) -> u32 { self.corps_alive(m) - self.corps_retired(m) }
+
     /// 수칙 판단 (0.5초마다)
     pub(crate) fn update_roe(&mut self, dt: f32) {
         if self.roe0.is_empty() && self.roe1.is_empty() && !self.tac.iter().any(|t| t.retreat_ratio > 0.0) { return; }
@@ -96,19 +127,31 @@ impl World {
 
         // ---- 천부장 그룹 ----
         for k in 0..n1 {
-            if self.retired_g1[k] { continue; }
-            self.roe1[k].cd -= step; self.roe1[k].rot_cd -= step;
             let (a, b) = self.node_range(1, k);
+            if self.retired_g1[k] {   // 후퇴 중: 집결지에 도착해 RALLY_GROUP 초가 지나면 전열로 복귀 (후퇴 기준은 절반으로)
+                if !self.orders[1][k].active && (a..b).any(|u| self.unit_alive[u] > 0) {
+                    self.roe1[k].rally_t += step;
+                    if self.roe1[k].rally_t >= RALLY_GROUP {
+                        self.retired_g1[k] = false; self.roe1[k].scale *= 0.5; self.roe1[k].rally_t = 0.0;
+                        for u in a..b { if self.unit_alive[u] > 0 { self.apply_formation(u, 0, self.units[u].face); } }
+                        self.roe_stats[4] += 1;
+                    }
+                }
+                continue;
+            }
+            self.roe1[k].cd -= step; self.roe1[k].rot_cd -= step;
             if (a..b).all(|u| self.unit_alive[u] == 0) { continue; }
             // 후퇴: 자기 설정이 없으면 군단 작전의 기준을 따른다
             let m = k * G1 / G2;
             let ratio = if self.roe1[k].retreat_ratio >= 0.0 { self.roe1[k].retreat_ratio } else { self.tac.get(m).map_or(0.0, |t| t.retreat_ratio) };
+            let ratio = ratio * self.roe1[k].scale;
             if ratio > 0.0 && self.group_frac(k) < ratio {
                 if let (Some(e), Some(c)) = (self.enemy_of_group(k), self.group_center(a, b)) {
                     let (dx, dy) = (c.0 - e.0, c.1 - e.1);
                     let d = dx.hypot(dy).max(1.0);
-                    self.retired_g1[k] = true;
-                    self.order_solo(1, k, c.0 + dx / d * 900.0, c.1 + dy / d * 900.0, false);
+                    let dest = self.rally_point(k, e).unwrap_or((c.0 + dx / d * 900.0, c.1 + dy / d * 900.0));   // 본대 후방 집결지 (본대가 없으면 적 반대쪽으로)
+                    self.retired_g1[k] = true; self.roe1[k].rally_t = 0.0;
+                    self.order_solo(1, k, dest.0, dest.1, false);
                     for u in a..b { if self.unit_alive[u] > 0 { let f = self.units[u].face; self.apply_formation(u, FORM_COLUMN, f); } }   // 후퇴는 종대
                     self.roe_stats[1] += 1;
                     continue;
@@ -135,14 +178,29 @@ impl World {
 
         // ---- 부대(백부장) ----
         for u in 0..nu {
-            if self.unit_alive[u] == 0 || self.retired_u[u] { continue; }
+            if self.unit_alive[u] == 0 { continue; }
+            if self.retired_u[u] {   // 후퇴 중: 도착해 RALLY_UNIT 초가 지나면 자기 그룹 안의 원래 자리로 복귀 (후퇴 기준은 절반으로)
+                if !self.orders[0][u].active {
+                    self.roe0[u].rally_t += step;
+                    if self.roe0[u].rally_t >= RALLY_UNIT {
+                        self.retired_u[u] = false; self.roe0[u].scale *= 0.5; self.roe0[u].rally_t = 0.0;
+                        let (a, b) = self.node_range(1, u / G1);
+                        if let Some(c) = self.group_center(a, b) { let h = self.roe0[u].home; self.order_solo(0, u, c.0 + h.0, c.1 + h.1, false); }
+                        self.roe_stats[5] += 1;
+                    }
+                }
+                continue;
+            }
             let r = self.roe0[u];
             // 후퇴
-            if r.retreat_ratio > 0.0 && self.unit_frac(u) < r.retreat_ratio && !self.retired_g1[u / G1] {
+            if r.retreat_ratio > 0.0 && self.unit_frac(u) < r.retreat_ratio * r.scale && !self.retired_g1[u / G1] {
                 if let Some(e) = self.enemy_of_unit(u) {
                     let (x, y) = (self.units[u].dx, self.units[u].dy);
                     let (dx, dy) = (x - e.0, y - e.1);
                     let d = dx.hypot(dy).max(1.0);
+                    let (a, b) = self.node_range(1, u / G1);
+                    if let Some(c) = self.group_center(a, b) { self.roe0[u].home = (x - c.0, y - c.1); }
+                    self.roe0[u].rally_t = 0.0;
                     self.retired_u[u] = true;
                     self.order_solo(0, u, x + dx / d * 600.0, y + dy / d * 600.0, false);
                     self.roe_stats[0] += 1;
@@ -312,5 +370,83 @@ mod tests {
         run(&mut w, 3.0);
         assert_eq!(w.units[0].form, 3, "접촉하면 쐐기로 전환");
         assert_eq!(w.units[1].form, 2, "수칙이 없는 부대는 그대로");
+    }
+
+    /// 본대 중심은 후퇴한 그룹을 제외하고 계산한다 (후퇴·산개한 부대가 중심을 끌고 가지 않도록)
+    #[test]
+    fn main_body_excludes_retired_groups() {
+        let mut w = World::new(1);
+        w.spawn(20);
+        w.ensure_roe();
+        let (c_all, _) = w.main_body(0).unwrap();
+        w.shift_units(10, 20, 3000.0, 0.0, true);          // 그룹 1 이 멀리 가 있다
+        let (c_far, _) = w.main_body(0).unwrap();
+        assert!(c_far.0 > c_all.0 + 1000.0, "후퇴 전에는 평균이 끌려감");
+        w.retired_g1[1] = true;
+        let (c_main, r) = w.main_body(0).unwrap();
+        assert!((c_main.0 - c_all.0).abs() < 400.0 && r < 400.0, "후퇴한 그룹을 빼면 본대 중심 {:?} / 반지름 {r}", c_main);
+    }
+
+    /// 재집결: 후퇴한 그룹은 본대 후방 집결지로 모이고, 일정 시간 뒤 전열로 복귀한다 (후퇴 기준은 절반으로)
+    #[test]
+    fn a_retreated_group_rallies_behind_the_main_body_then_returns() {
+        let mut w = World::new(1);
+        w.setup_duel(2500.0);
+        w.set_plan(0, Plan::Charge); w.set_plan(1, Plan::Charge);
+        w.ensure_roe(); w.roe1[0].retreat_ratio = 0.5;
+        for _ in 0..(40 * 30) { w.update(1.0 / 30.0); if w.targets.g1.get(0).map_or(false, |t| *t >= 0) { break; } }
+        for u in 0..10 { kill(&mut w, u, 25); }
+        run(&mut w, 2.0);
+        assert!(w.retired_g1[0], "후퇴 발동");
+        let dest = (w.orders[1][0].gx, w.orders[1][0].gy);
+        let body = w.main_body(0).unwrap().0;
+        assert!(dest.0 < body.0 - 500.0, "집결지는 본대보다 훨씬 뒤(적 반대쪽): 집결지 x={} 본대 x={}", dest.0, body.0);
+        // 도착 후 10초 뒤 복귀
+        for _ in 0..(60 * 30) { w.update(1.0 / 30.0); if !w.retired_g1[0] { break; } }
+        assert!(!w.retired_g1[0] && w.roe_stats[4] == 1, "집결 후 복귀");
+        assert!((w.roe1[0].scale - 0.5).abs() < 1e-6, "복귀한 뒤 후퇴 기준은 절반");
+        assert!((0..10).all(|u| w.units[u].form == 0), "복귀하면 횡대로 전개");
+    }
+
+    /// 부대도 후퇴 후 집결해 자기 그룹 안의 원래 자리 근처로 복귀한다
+    #[test]
+    fn a_retreated_unit_returns_to_its_place_in_the_group() {
+        let mut w = World::new(1);
+        w.spawn(20); w.roam = false;
+        for i in 0..10 { w.set_faction(i, 0); }
+        for i in 10..20 { w.set_faction(i, 1); }
+        w.shift_units(10, 20, 200.0, 0.0, true);
+        w.ensure_roe(); w.roe0[4].retreat_ratio = 0.5;
+        w.attack_move_node(1, 0, 3000.0, 400.0);
+        for _ in 0..(20 * 30) { w.update(1.0 / 30.0); if w.targets.unit.get(4).map_or(false, |t| *t >= 0) { break; } }   // 부대 4 가 교전할 때까지
+        let x_front = w.units[4].dx;
+        kill(&mut w, 4, 40);
+        run(&mut w, 3.0);
+        assert!(w.retired_u[4], "후퇴 발동");
+        let x_far = w.units[4].dx;
+        assert!(x_far < x_front - 100.0, "뒤로 물러남: {x_front} → {x_far}");
+        for _ in 0..(60 * 30) { w.update(1.0 / 30.0); if !w.retired_u[4] { break; } }
+        assert!(!w.retired_u[4] && w.roe_stats[5] == 1, "집결 후 복귀");
+        assert!((w.roe0[4].scale - 0.5).abs() < 1e-6);
+        let x_back = w.units[4].dx;
+        run(&mut w, 6.0);
+        assert!(w.units[4].dx > x_back + 40.0 || w.units[4].dx > x_far + 100.0, "그룹 안의 원래 자리 쪽으로 앞으로 돌아옴: {x_far} → {}", w.units[4].dx);
+    }
+
+    /// 표류 방지: 후퇴·날개 기동이 많은 싸움에서도 전투가 출발선에서 크게 벗어나지 않는다
+    #[test]
+    fn the_battle_does_not_drift_away_from_the_battlefield() {
+        let mut w = World::new(1);
+        w.setup_duel(2500.0);
+        w.set_plan(0, Plan::Pincer); w.set_plan(1, Plan::Charge);
+        w.set_roe_preset(0, 5);
+        let mut worst = 0.0f32;
+        for step in 0..(110 * 30) {
+            w.update(1.0 / 30.0);
+            if step % 30 == 0 {
+                for m in 0..2 { if w.corps_active(m) > 0 { let c = w.main_body(m).unwrap().0; worst = worst.max(c.1.abs()); } }
+            }
+        }
+        assert!(worst < 900.0, "두 군단 본대의 세로 이탈 최대 {worst:.0}px (이전엔 2000px 넘게 표류)");
     }
 }

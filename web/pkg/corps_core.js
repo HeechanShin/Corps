@@ -201,6 +201,14 @@ export class Core {
         return ret !== 0;
     }
     /**
+     * @param {number} corps
+     * @returns {number}
+     */
+    corps_active(corps) {
+        const ret = wasm.core_corps_active(this.__wbg_ptr, corps);
+        return ret >>> 0;
+    }
+    /**
      * 지금까지 입힌 피해 합계
      * @returns {number}
      */
@@ -281,6 +289,15 @@ export class Core {
     auto_approach() {
         const ret = wasm.core_auto_approach(this.__wbg_ptr);
         return ret !== 0;
+    }
+    /**
+     * 후퇴 중이라 싸우지 않는 병사 수 / 전투 가능한 병사 수
+     * @param {number} corps
+     * @returns {number}
+     */
+    corps_retired(corps) {
+        const ret = wasm.core_corps_retired(this.__wbg_ptr, corps);
+        return ret >>> 0;
     }
     /**
      * @param {number} v
@@ -895,7 +912,7 @@ export class Core {
         }
     }
     /**
-     * 수칙 발동 횟수 [부대 후퇴, 그룹 후퇴, 교대, 지원]
+     * 수칙 발동 횟수 [부대 후퇴, 그룹 후퇴, 교대, 지원, 부대 복귀, 그룹 복귀]
      * @returns {Uint32Array}
      */
     roe_stats() {
