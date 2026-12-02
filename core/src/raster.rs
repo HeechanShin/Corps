@@ -63,9 +63,10 @@ impl Raster {
 
         let size = ((scale * 1.2).round() as i32).max(1);
         for (u, unit) in world.units.iter().enumerate() {
-            let color = pack(if u as i32 == selected { WHITE } else { PALETTE[(u / 10) % 6] });
+            let color = pack(if u as i32 == selected { WHITE } else { PALETTE[world.display_color(u)] });
             for i in unit.first..unit.first + UNIT_SIZE {
-                self.stamp(((world.sx[i] - cam_x) * scale) as i32, ((world.sy[i] - cam_y) * scale) as i32, size, color);
+                let (px, py) = world.render_pos(i);   // 시뮬레이션 위치 + 공격/피격 떨림
+                self.stamp(((px - cam_x) * scale) as i32, ((py - cam_y) * scale) as i32, size, color);
             }
         }
     }

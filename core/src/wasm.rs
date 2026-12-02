@@ -61,6 +61,19 @@ impl Core {
     pub fn set_apply_formation_all(&mut self, form: usize) {
         for i in 0..self.w.units.len() { let f = self.w.units[i].face; self.w.apply_formation(i, form, f); }
     }
+    // ----- 공격(떨림 연출)과 타겟 유지 -----
+    /// 진영별 색 구분 (표시 전용)
+    pub fn set_color_by_faction(&mut self, v: bool) { self.w.color_by_faction = v; }
+    pub fn color_by_faction(&self) -> bool { self.w.color_by_faction }
+    pub fn set_attack(&mut self, v: bool) { self.w.attack = v; }
+    pub fn attack(&self) -> bool { self.w.attack }
+    pub fn set_attack_range(&mut self, v: f32) { self.w.attack_range = v; }
+    pub fn set_attack_interval(&mut self, v: f32) { self.w.attack_interval = v; }
+    /// 타겟 해제 범위 배수 (≤0 이면 유지 안 함), 갈아타기 여유 (범위 대비 비율)
+    pub fn set_target_release(&mut self, v: f32) { self.w.release_factor = v; }
+    pub fn set_switch_margin(&mut self, v: f32) { self.w.switch_margin = v; }
+    /// 지금까지 일어난 공격 횟수
+    pub fn attacks_total(&self) -> f64 { self.w.stat_attacks as f64 }
     pub fn set_targeting(&mut self, v: bool) { self.w.targeting = v; }
     pub fn set_range(&mut self, level: usize, idx: usize, r: f32) { self.w.set_range(level, idx, r); }
     pub fn set_default_range(&mut self, level: usize, r: f32) { self.w.set_default_range(level, r); }

@@ -83,6 +83,12 @@ export class Core {
         wasm.core_order_move(this.__wbg_ptr, ui, x, y);
     }
     /**
+     * @param {boolean} v
+     */
+    set_attack(v) {
+        wasm.core_set_attack(this.__wbg_ptr, v);
+    }
+    /**
      * @returns {number}
      */
     unit_count() {
@@ -139,6 +145,14 @@ export class Core {
         var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
+    }
+    /**
+     * 지금까지 일어난 공격 횟수
+     * @returns {number}
+     */
+    attacks_total() {
+        const ret = wasm.core_attacks_total(this.__wbg_ptr);
+        return ret;
     }
     /**
      * @returns {boolean}
@@ -208,12 +222,25 @@ export class Core {
         return ret >>> 0;
     }
     /**
+     * @returns {boolean}
+     */
+    color_by_faction() {
+        const ret = wasm.core_color_by_faction(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * @param {number} k
      * @returns {number}
      */
     formation_radius(k) {
         const ret = wasm.core_formation_radius(this.__wbg_ptr, k);
         return ret;
+    }
+    /**
+     * @param {number} v
+     */
+    set_attack_range(v) {
+        wasm.core_set_attack_range(this.__wbg_ptr, v);
     }
     /**
      * @returns {boolean}
@@ -236,6 +263,12 @@ export class Core {
         wasm.core_set_default_range(this.__wbg_ptr, level, r);
     }
     /**
+     * @param {number} v
+     */
+    set_switch_margin(v) {
+        wasm.core_set_switch_margin(this.__wbg_ptr, v);
+    }
+    /**
      * @returns {boolean}
      */
     soldier_collision() {
@@ -249,6 +282,26 @@ export class Core {
     soldier_noise_amp() {
         const ret = wasm.core_soldier_noise_amp(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * 타겟 해제 범위 배수 (≤0 이면 유지 안 함), 갈아타기 여유 (범위 대비 비율)
+     * @param {number} v
+     */
+    set_target_release(v) {
+        wasm.core_set_target_release(this.__wbg_ptr, v);
+    }
+    /**
+     * @param {number} v
+     */
+    set_attack_interval(v) {
+        wasm.core_set_attack_interval(this.__wbg_ptr, v);
+    }
+    /**
+     * 진영별 색 구분 (표시 전용)
+     * @param {boolean} v
+     */
+    set_color_by_faction(v) {
+        wasm.core_set_color_by_faction(this.__wbg_ptr, v);
     }
     /**
      * 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
@@ -314,6 +367,13 @@ export class Core {
      */
     spawn(count) {
         wasm.core_spawn(this.__wbg_ptr, count);
+    }
+    /**
+     * @returns {boolean}
+     */
+    attack() {
+        const ret = wasm.core_attack(this.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * [x0, y0, x1, y1]

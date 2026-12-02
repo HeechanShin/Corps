@@ -3,6 +3,7 @@
 export class Core {
   free(): void;
   order_move(ui: number, x: number, y: number): void;
+  set_attack(v: boolean): void;
   unit_count(): number;
   follow_step(dt: number): void;
   set_faction(ui: number, f: number): void;
@@ -19,6 +20,10 @@ export class Core {
    * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
    */
   target_lines(level: number): Float32Array;
+  /**
+   * 지금까지 일어난 공격 횟수
+   */
+  attacks_total(): number;
   auto_approach(): boolean;
   set_targeting(v: boolean): void;
   soldier_count(): number;
@@ -31,15 +36,27 @@ export class Core {
   formation_count(): number;
   formation_slots(k: number): Float32Array;
   noise_table_ptr(): number;
+  color_by_faction(): boolean;
   formation_radius(k: number): number;
+  set_attack_range(v: number): void;
   soldier_approach(): boolean;
   set_auto_approach(v: boolean): void;
   set_default_range(level: number, r: number): void;
+  set_switch_margin(v: number): void;
   soldier_collision(): boolean;
   /**
    * 병사 속도 노이즈 진폭 (SOLDIER_NOISE × noise)
    */
   soldier_noise_amp(): number;
+  /**
+   * 타겟 해제 범위 배수 (≤0 이면 유지 안 함), 갈아타기 여유 (범위 대비 비율)
+   */
+  set_target_release(v: number): void;
+  set_attack_interval(v: number): void;
+  /**
+   * 진영별 색 구분 (표시 전용)
+   */
+  set_color_by_faction(v: boolean): void;
   /**
    * 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
    * 타겟이 있는 병사가 타겟 병사 쪽으로 걸어감 (슬롯에서 일정 거리까지). 기본 꺼짐
@@ -59,6 +76,7 @@ export class Core {
   noise(): number;
   reset(): void;
   spawn(count: number): void;
+  attack(): boolean;
   /**
    * [x0, y0, x1, y1]
    */
@@ -117,10 +135,13 @@ export interface InitOutput {
   readonly __wbg_core_free: (a: number, b: number) => void;
   readonly __wbg_raster_free: (a: number, b: number) => void;
   readonly core_apply_formation: (a: number, b: number, c: number) => void;
+  readonly core_attack: (a: number) => number;
+  readonly core_attacks_total: (a: number) => number;
   readonly core_auto_approach: (a: number) => number;
   readonly core_blobs: (a: number, b: number, c: number) => [number, number];
   readonly core_bounds: (a: number) => [number, number];
   readonly core_cohesion: (a: number) => number;
+  readonly core_color_by_faction: (a: number) => number;
   readonly core_contacts: (a: number) => bigint;
   readonly core_debug_groups: (a: number, b: number) => [number, number];
   readonly core_follow_step: (a: number, b: number) => void;
@@ -139,8 +160,12 @@ export interface InitOutput {
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
   readonly core_set_apply_formation_all: (a: number, b: number) => void;
+  readonly core_set_attack: (a: number, b: number) => void;
+  readonly core_set_attack_interval: (a: number, b: number) => void;
+  readonly core_set_attack_range: (a: number, b: number) => void;
   readonly core_set_auto_approach: (a: number, b: number) => void;
   readonly core_set_cohesion: (a: number, b: number) => void;
+  readonly core_set_color_by_faction: (a: number, b: number) => void;
   readonly core_set_default_range: (a: number, b: number, c: number) => void;
   readonly core_set_faction: (a: number, b: number, c: number) => void;
   readonly core_set_noise: (a: number, b: number) => void;
@@ -148,6 +173,8 @@ export interface InitOutput {
   readonly core_set_roam: (a: number, b: number) => void;
   readonly core_set_soldier_approach: (a: number, b: number) => void;
   readonly core_set_soldier_collision: (a: number, b: number) => void;
+  readonly core_set_switch_margin: (a: number, b: number) => void;
+  readonly core_set_target_release: (a: number, b: number) => void;
   readonly core_set_targeting: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
   readonly core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;

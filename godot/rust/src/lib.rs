@@ -152,8 +152,9 @@ impl CorpsWorld {
         if let Some(inst) = self.inst.as_mut() { inst.set_visible(show); }
         if !show { return; }
         for i in 0..n {
-            self.buf[2 * i] = self.w.sx[i];
-            self.buf[2 * i + 1] = self.w.sy[i];
+            let (px, py) = self.w.render_pos(i);   // 시뮬레이션 위치 + 공격/피격 떨림
+            self.buf[2 * i] = px;
+            self.buf[2 * i + 1] = py;
         }
         let bytes: &[u8] = unsafe { std::slice::from_raw_parts(self.buf.as_ptr() as *const u8, self.buf.len() * 4) };
         let data = PackedByteArray::from(bytes);

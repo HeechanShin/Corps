@@ -130,6 +130,24 @@ pub struct World {
     pub auto_approach: bool,
     /// 타겟이 있는 병사가 타겟 병사 쪽으로 걸어감 (슬롯에서 SOLDIER_LEASH 까지만). 기본 꺼짐
     pub soldier_approach: bool,
+    /// 공격(떨림 연출) on/off, 접촉 거리(병사 원 사이 간격), 공격 간격(초)
+    /// 표시: 진영별로 색을 구분 (기본은 천부장 그룹별 색)
+    pub color_by_faction: bool,
+    pub attack: bool,
+    pub attack_range: f32,
+    pub attack_interval: f32,
+    /// 타겟 유지: 해제 범위 = 범위 × release_factor (≤0 이면 유지 안 함 = 매번 가장 가까운 적),
+    /// 새로 찾은 적이 현재 타겟보다 (범위 × switch_margin) 넘게 가까워야 갈아탐
+    pub release_factor: f32,
+    pub switch_margin: f32,
+    // 병사별 공격 쿨다운 / 떨림 상태 / 렌더 오프셋
+    pub atk_cd: Vec<f32>,
+    pub shk_t: Vec<f32>,
+    pub shk_x: Vec<f32>,
+    pub shk_y: Vec<f32>,
+    pub ox: Vec<f32>,
+    pub oy: Vec<f32>,
+    pub stat_attacks: u64,
     frame: u64,
     pub targets: Targets,
     pub soldier_range: Vec<f32>,
@@ -184,6 +202,19 @@ impl World {
             target_interval: 6,
             auto_approach: false,
             soldier_approach: false,
+            color_by_faction: false,
+            attack: true,
+            attack_range: 2.0,
+            attack_interval: 0.6,
+            release_factor: 1.5,
+            switch_margin: 0.25,
+            atk_cd: Vec::with_capacity(CAP_SOLDIERS),
+            shk_t: Vec::with_capacity(CAP_SOLDIERS),
+            shk_x: Vec::with_capacity(CAP_SOLDIERS),
+            shk_y: Vec::with_capacity(CAP_SOLDIERS),
+            ox: Vec::with_capacity(CAP_SOLDIERS),
+            oy: Vec::with_capacity(CAP_SOLDIERS),
+            stat_attacks: 0,
             frame: 0,
             targets: Targets::default(),
             soldier_range: Vec::with_capacity(CAP_SOLDIERS),
@@ -205,6 +236,7 @@ impl World {
 
     pub fn reset(&mut self) {
         self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear(); self.ph.clear();
+        self.atk_cd.clear(); self.shk_t.clear(); self.shk_x.clear(); self.shk_y.clear(); self.ox.clear(); self.oy.clear();
         self.soldier_range.clear(); self.unit_range.clear(); self.g1_range.clear(); self.g2_range.clear();
         self.targets = Targets::default();
         self.units.clear(); self.st1.clear(); self.st2.clear();
@@ -222,6 +254,8 @@ impl World {
             let ph = self.rng.f32();
             self.ph.push(ph);
             self.soldier_range.push(self.default_range[0]);
+            let cd = self.rng.f32() * self.attack_interval;
+            self.atk_cd.push(cd); self.shk_t.push(f32::INFINITY); self.shk_x.push(0.0); self.shk_y.push(0.0); self.ox.push(0.0); self.oy.push(0.0);
         }
         self.unit_range.push(self.default_range[1]);
         self.units.push(Unit {
@@ -590,11 +624,18 @@ impl World {
         // 자동공격 타겟 설정 (충돌 단계에서 계산한 외곽 원을 재사용)
         self.frame += 1;
         if self.targeting && self.frame % self.target_interval.max(1) as u64 == 0 { self.update_targets_with(self.soldier_collision); }
+        if self.attack { self.update_attacks(dt); }
+        self.update_shake(dt);
     }
 
     // ---------- 렌더러용 요약 (LOD) ----------
 
     pub fn color_index(unit: usize) -> f32 { ((unit / G1) % 6) as f32 }
+
+    /// 부대의 표시 색 번호 (진영별 색 구분이 켜져 있으면 진영 0 = 주황(0), 진영 1 = 파랑(3), 그 외 = 보라(4))
+    pub fn display_color(&self, unit: usize) -> usize {
+        if self.color_by_faction { match self.units[unit].faction { 0 => 0, 1 => 3, _ => 4 } } else { (unit / G1) % 6 }
+    }
 
     /// level 1: 부대(백부장) 단위 덩어리, level 2: 천부장 그룹 단위 덩어리.
     /// 각 덩어리 = [x, y, 반지름, 포함 부대 수, 색 인덱스, 선택 포함 여부]
@@ -602,7 +643,7 @@ impl World {
         let mut out = Vec::new();
         let mut push = |g: &Group, r: f32| {
             let sel = selected >= g.a as i32 && selected < g.b as i32;
-            out.extend_from_slice(&[g.x, g.y, r, (g.b - g.a) as f32, Self::color_index(g.a), sel as u8 as f32]);
+            out.extend_from_slice(&[g.x, g.y, r, (g.b - g.a) as f32, if self.color_by_faction { self.display_color(g.a) as f32 } else { Self::color_index(g.a) }, sel as u8 as f32]);
         };
         match level {
             1 => for (i, u) in self.units.iter().enumerate() {
