@@ -32,6 +32,21 @@ impl Core {
     pub fn soldier_collision(&self) -> bool { self.w.soldier_collision }
     pub fn set_faction(&mut self, ui: usize, f: u8) { self.w.set_faction(ui, f); }
     pub fn contacts(&self) -> u64 { self.w.collider.contacts }
+    // ----- 자동공격 범위 / 타겟 (level: 0=병사, 1=백부장, 2=천부장, 3=만부장) -----
+    pub fn set_targeting(&mut self, v: bool) { self.w.targeting = v; }
+    pub fn set_range(&mut self, level: usize, idx: usize, r: f32) { self.w.set_range(level, idx, r); }
+    pub fn set_default_range(&mut self, level: usize, r: f32) { self.w.set_default_range(level, r); }
+    pub fn range_of(&self, level: usize, idx: usize) -> f32 { self.w.range_of(level, idx) }
+    /// 타겟 번호, 없으면 -1
+    pub fn target_of(&self, level: usize, idx: usize) -> i32 { self.w.target(level, idx).map(|t| t as i32).unwrap_or(-1) }
+    /// 타겟이 있는 개체 수 [병사, 백부장, 천부장, 만부장]
+    pub fn target_counts(&self) -> Vec<u32> {
+        let c = |v: &Vec<i32>| v.iter().filter(|t| **t >= 0).count() as u32;
+        let t = &self.w.targets;
+        vec![c(&t.soldier), c(&t.unit), c(&t.g1), c(&t.g2)]
+    }
+    /// 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
+    pub fn target_lines(&self, level: usize) -> Vec<f32> { self.w.target_lines(level) }
     pub fn set_noise(&mut self, v: f32) { self.w.noise = v; }
     pub fn noise(&self) -> f32 { self.w.noise }
     pub fn set_time_scale(&mut self, v: f32) { self.w.time_scale = v; }

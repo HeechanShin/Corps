@@ -10,12 +10,22 @@ export class Core {
    */
   debug_groups(li: number): Float32Array;
   set_cohesion(v: boolean): void;
+  /**
+   * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
+   */
+  target_lines(level: number): Float32Array;
+  set_targeting(v: boolean): void;
   soldier_count(): number;
+  /**
+   * 타겟이 있는 개체 수 [병사, 백부장, 천부장, 만부장]
+   */
+  target_counts(): Uint32Array;
   set_time_scale(v: number): void;
   apply_formation(ui: number, form: number): void;
   formation_count(): number;
   formation_slots(k: number): Float32Array;
   formation_radius(k: number): number;
+  set_default_range(level: number, r: number): void;
   soldier_collision(): boolean;
   /**
    * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수
@@ -43,9 +53,15 @@ export class Core {
   palette(): Uint8Array;
   cohesion(): boolean;
   contacts(): bigint;
+  range_of(level: number, idx: number): number;
   set_roam(v: boolean): void;
   pick_unit(wx: number, wy: number, zoom: number): number;
   set_noise(v: number): void;
+  set_range(level: number, idx: number, r: number): void;
+  /**
+   * 타겟 번호, 없으면 -1
+   */
+  target_of(level: number, idx: number): number;
   /**
    * [cx, cy, 목적지x, 목적지y, form, face]
    */
@@ -86,19 +102,26 @@ export interface InitOutput {
   readonly core_order_move: (a: number, b: number, c: number, d: number) => void;
   readonly core_palette: (a: number) => [number, number];
   readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
+  readonly core_range_of: (a: number, b: number, c: number) => number;
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
   readonly core_set_cohesion: (a: number, b: number) => void;
+  readonly core_set_default_range: (a: number, b: number, c: number) => void;
   readonly core_set_faction: (a: number, b: number, c: number) => void;
   readonly core_set_noise: (a: number, b: number) => void;
+  readonly core_set_range: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_roam: (a: number, b: number) => void;
   readonly core_set_soldier_collision: (a: number, b: number) => void;
+  readonly core_set_targeting: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
   readonly core_soldier_collision: (a: number) => number;
   readonly core_soldier_count: (a: number) => number;
   readonly core_spawn: (a: number, b: number) => void;
   readonly core_sx_ptr: (a: number) => number;
   readonly core_sy_ptr: (a: number) => number;
+  readonly core_target_counts: (a: number) => [number, number];
+  readonly core_target_lines: (a: number, b: number) => [number, number];
+  readonly core_target_of: (a: number, b: number, c: number) => number;
   readonly core_unit_count: (a: number) => number;
   readonly core_unit_info: (a: number, b: number) => [number, number];
   readonly core_unit_size: (a: number) => number;

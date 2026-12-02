@@ -1,0 +1,323 @@
+//! 자동 공격 범위와 타겟 설정 (공격·접근 이동은 아직 없음: 타겟만 정한다).
+//!
+//! 위계 4단계: 0=병사, 1=백부장(부대), 2=천부장 그룹, 3=만부장 그룹. 각 개체가 자기 범위(`*_range`)를 값으로 갖는다.
+//! 규칙: 자기와 **같은 위계**의 적 중, 범위 안에 있는 것 가운데 **가장 가까운 하나**를 타겟으로 삼는다.
+//! 거리 = 외곽 원 사이 간격 (중심 거리 − 두 반지름). 병사든 만부장 그룹이든 같은 기준.
+//! 동률이면 번호가 작은 쪽. 매 프레임 처음부터 다시 정한다 (타겟 유지·이탈 규칙은 아직 없음).
+//! 그룹은 소속이 전부 같은 진영일 때만 진영을 가진다 (섞인 그룹은 타겟도, 타겟이 되는 것도 아님).
+use crate::collide::{SoldierCollider, H, SOLDIER_R};
+use crate::formation::UNIT_SIZE;
+use crate::world::World;
+
+/// 기본 자동공격 범위: 병사, 백부장, 천부장, 만부장
+pub const DEFAULT_RANGE: [f32; 4] = [10.0, 40.0, 150.0, 500.0];
+pub const LEVEL_NAMES: [&str; 4] = ["병사", "백부장", "천부장", "만부장"];
+
+#[derive(Default)]
+pub struct Targets {
+    /// 병사별 타겟(병사 번호), 없으면 -1
+    pub soldier: Vec<i32>,
+    /// 부대(백부장)별 / 천부장 그룹별 / 만부장 그룹별 타겟 (같은 위계의 번호), 없으면 -1
+    pub unit: Vec<i32>,
+    pub g1: Vec<i32>,
+    pub g2: Vec<i32>,
+    best: Vec<f32>,
+    pairs: Vec<(u32, u32)>,
+    stack: Vec<(usize, usize)>,
+    /// 직전 프레임의 병사 비교 횟수 (비용 확인용)
+    pub soldier_checks: u64,
+}
+
+/// 두 원의 간격 (겹치면 음수)
+pub fn gap(a: H, b: H) -> f32 { (a.0 - b.0).hypot(a.1 - b.1) - a.2 - b.2 }
+
+/// 같은 위계(lvl: 0=부대, 1=천부장, 2=만부장) 에서 e 의 범위 안 가장 가까운 적 노드.
+/// 위에서부터 내려가며, 같은 편뿐이거나 간격이 (범위, 지금까지 최선) 보다 먼 노드는 통째로 건너뛴다
+/// (노드 원은 후손 원을 모두 감싸므로 노드 간격은 후손 간격의 하한이다).
+fn nearest_node(c: &SoldierCollider, stack: &mut Vec<(usize, usize)>, lvl: usize, e: usize, range: f32) -> Option<usize> {
+    let f = c.fac[lvl][e]?; // 섞인 그룹은 진영이 없음
+    let me = c.h[lvl][e];
+    let mut best: Option<(f32, usize)> = None;
+    stack.clear();
+    stack.extend((0..c.h[2].len()).map(|k| (2usize, k)));
+    while let Some((lv, k)) = stack.pop() {
+        match c.fac[lv][k] {
+            Some(g) if g == f => continue,           // 전부 아군
+            None if lv == lvl => continue,           // 대상 위계에서 섞인 그룹은 후보가 아님
+            _ => {}
+        }
+        let g = gap(me, c.h[lv][k]);
+        let limit = best.map_or(range, |b| b.0.min(range));
+        if g > limit { continue; }
+        if lv == lvl {
+            if k != e && best.map_or(true, |b| g < b.0 || (g == b.0 && k < b.1)) { best = Some((g, k)); }
+            continue;
+        }
+        for ck in k * 10..((k + 1) * 10).min(c.h[lv - 1].len()) { stack.push((lv - 1, ck)); }
+    }
+    best.map(|b| b.1)
+}
+
+impl World {
+    /// 위계별 개체의 자동공격 범위를 바꾼다 (level 0=병사, 1=백부장, 2=천부장, 3=만부장)
+    pub fn set_range(&mut self, level: usize, idx: usize, r: f32) {
+        let v = match level { 0 => &mut self.soldier_range, 1 => &mut self.unit_range, 2 => &mut self.g1_range, _ => &mut self.g2_range };
+        if idx >= v.len() { v.resize(idx + 1, self.default_range[level.min(3)]); }
+        v[idx] = r;
+        if level == 0 { self.soldier_range_max = self.soldier_range_max.max(r); }
+    }
+
+    /// 위계 전체의 기본 범위를 바꾼다 (기존 개체 전부 + 앞으로 생길 개체)
+    pub fn set_default_range(&mut self, level: usize, r: f32) {
+        let level = level.min(3);
+        self.default_range[level] = r;
+        let v = match level { 0 => &mut self.soldier_range, 1 => &mut self.unit_range, 2 => &mut self.g1_range, _ => &mut self.g2_range };
+        v.iter_mut().for_each(|x| *x = r);
+        if level == 0 { self.soldier_range_max = r; }
+    }
+
+    pub fn range_of(&self, level: usize, idx: usize) -> f32 {
+        let v = match level { 0 => &self.soldier_range, 1 => &self.unit_range, 2 => &self.g1_range, _ => &self.g2_range };
+        v.get(idx).copied().unwrap_or(self.default_range[level.min(3)])
+    }
+
+    /// 타겟 번호 (없으면 None). level 0=병사(병사 번호), 1=백부장(부대 번호), 2=천부장 그룹, 3=만부장 그룹
+    pub fn target(&self, level: usize, idx: usize) -> Option<usize> {
+        let v = match level { 0 => &self.targets.soldier, 1 => &self.targets.unit, 2 => &self.targets.g1, _ => &self.targets.g2 };
+        v.get(idx).and_then(|t| if *t >= 0 { Some(*t as usize) } else { None })
+    }
+
+    /// 외곽 원을 새로 계산하고 모든 위계의 타겟을 다시 정한다
+    pub fn update_targets(&mut self) { self.update_targets_with(false); }
+
+    /// reuse_hulls=true 면 직전 충돌 단계에서 계산한 외곽 원을 그대로 쓴다
+    pub(crate) fn update_targets_with(&mut self, reuse_hulls: bool) {
+        if self.units.is_empty() { return; }
+        let mut c = std::mem::take(&mut self.collider);
+        let mut t = std::mem::take(&mut self.targets);
+        if !reuse_hulls || c.h[0].len() != self.units.len() { c.refit(self); }
+
+        let (n, nu) = (self.soldier_count(), self.units.len());
+        for (v, len, lvl) in [(&mut self.unit_range, nu, 1usize), (&mut self.g1_range, c.h[1].len(), 2), (&mut self.g2_range, c.h[2].len(), 3)] {
+            if v.len() != len { v.resize(len, self.default_range[lvl]); }
+        }
+
+        // 그룹 위계 (백부장 / 천부장 / 만부장): 같은 위계의 가장 가까운 적 노드
+        for lvl in 0..3 {
+            let (len, ranges) = (c.h[lvl].len(), match lvl { 0 => &self.unit_range, 1 => &self.g1_range, _ => &self.g2_range });
+            let out = match lvl { 0 => &mut t.unit, 1 => &mut t.g1, _ => &mut t.g2 };
+            out.clear();
+            for e in 0..len { out.push(nearest_node(&c, &mut t.stack, lvl, e, ranges[e]).map_or(-1, |k| k as i32)); }
+        }
+
+        // 병사: 서로 적인 부대 쌍(원 간격 ≤ 병사 최대 범위)에서 상대 원 근처 병사만 추려 비교
+        t.soldier.clear(); t.soldier.resize(n, -1);
+        t.best.clear(); t.best.resize(n, f32::INFINITY);
+        t.soldier_checks = 0;
+        let rmax = self.soldier_range_max;
+        let mut pairs = std::mem::take(&mut t.pairs);
+        pairs.clear();
+        c.enemy_pairs(rmax, &mut pairs);
+        let (mut la, mut lb) = ([0u32; UNIT_SIZE], [0u32; UNIT_SIZE]);
+        let reach2 = (rmax + 2.0 * SOLDIER_R) * (rmax + 2.0 * SOLDIER_R);
+        for &(i, j) in &pairs {
+            let (i, j) = (i as usize, j as usize);
+            let (hi, hj) = (c.h[0][i], c.h[0][j]);
+            let (mut na, mut nb) = (0, 0);
+            for s in 0..UNIT_SIZE {
+                let (a, b) = (i * UNIT_SIZE + s, j * UNIT_SIZE + s);
+                if (self.sx[a] - hj.0).hypot(self.sy[a] - hj.1) < hj.2 + rmax + SOLDIER_R { la[na] = a as u32; na += 1; }
+                if (self.sx[b] - hi.0).hypot(self.sy[b] - hi.1) < hi.2 + rmax + SOLDIER_R { lb[nb] = b as u32; nb += 1; }
+            }
+            t.soldier_checks += 2 * UNIT_SIZE as u64;
+            for p in 0..na {
+                let a = la[p] as usize;
+                for q in 0..nb {
+                    let b = lb[q] as usize;
+                    t.soldier_checks += 1;
+                    let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
+                    let d2 = dx * dx + dy * dy;
+                    if d2 > reach2 { continue; }
+                    let g = d2.sqrt() - 2.0 * SOLDIER_R;       // 병사 원 사이 간격
+                    if g <= self.soldier_range[a] && (d2 < t.best[a] || (d2 == t.best[a] && (b as i32) < t.soldier[a])) { t.best[a] = d2; t.soldier[a] = b as i32; }
+                    if g <= self.soldier_range[b] && (d2 < t.best[b] || (d2 == t.best[b] && (a as i32) < t.soldier[b])) { t.best[b] = d2; t.soldier[b] = a as i32; }
+                }
+            }
+        }
+        t.pairs = pairs;
+        self.collider = c;
+        self.targets = t;
+    }
+
+    /// 디버그 표시용: 위계 level(1=백부장 2=천부장 3=만부장)에서 타겟이 있는 개체의 [x0,y0,x1,y1, ...] (외곽 원 중심 → 타겟 원 중심)
+    pub fn target_lines(&self, level: usize) -> Vec<f32> {
+        let (v, h) = match level {
+            1 => (&self.targets.unit, &self.collider.h[0]),
+            2 => (&self.targets.g1, &self.collider.h[1]),
+            _ => (&self.targets.g2, &self.collider.h[2]),
+        };
+        let mut out = Vec::new();
+        for (e, &t) in v.iter().enumerate() {
+            if t >= 0 && e < h.len() && (t as usize) < h.len() { out.extend_from_slice(&[h[e].0, h[e].1, h[t as usize].0, h[t as usize].1]); }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 병사 개별 위치를 직접 지정할 수 있는 2부대(진영 0/1) 월드. 나머지 병사는 멀리 흩어 둔다.
+    fn duel() -> World {
+        let mut w = World::new(1);
+        w.spawn(2); w.roam = false; w.soldier_collision = false;
+        w.set_faction(0, 0); w.set_faction(1, 1);
+        for i in 0..100 { w.sx[i] = 1000.0 + i as f32; w.sy[i] = 0.0; w.sx[100 + i] = -1000.0 - i as f32; w.sy[100 + i] = 0.0; }
+        w
+    }
+
+    #[test]
+    fn soldier_targets_the_nearest_enemy_inside_its_range() {
+        let mut w = duel();
+        let (a, ally) = (3, 4);                        // 부대 0 (진영 0)
+        let (b_far, b_mid, b_near) = (100, 101, 102);  // 부대 1 (진영 1)
+        w.sx[a] = 0.0; w.sy[a] = 0.0;
+        w.sx[ally] = 2.0; w.sy[ally] = 0.0;            // 아군: 가까워도 대상이 아님
+        w.sx[b_far] = 15.0; w.sy[b_far] = 0.0;         // 거리 15 → 간격 13.2 (범위 10 밖)
+        w.sx[b_mid] = -11.0; w.sy[b_mid] = 0.0;        // 거리 11 → 간격 9.2 (범위 안)
+        w.sx[b_near] = 0.0; w.sy[b_near] = 5.0;        // 거리 5  → 간격 3.2 (가장 가까움)
+        w.update_targets();
+        assert_eq!(w.target(0, a), Some(b_near), "범위 안 적 중 가장 가까운 병사");
+        assert_ne!(w.target(0, a), Some(ally));
+        // 범위를 줄이면 아무도 안 들어옴, 늘려도 가장 가까운 쪽 (먼 쪽으로 바뀌지 않음)
+        w.set_range(0, a, 3.0); w.update_targets();
+        assert_eq!(w.target(0, a), None, "간격 3.2 > 범위 3.0");
+        w.set_range(0, a, 3.3); w.update_targets();
+        assert_eq!(w.target(0, a), Some(b_near));
+        w.set_range(0, a, 30.0); w.update_targets();
+        assert_eq!(w.target(0, a), Some(b_near), "범위가 넓어도 가장 가까운 적");
+        // 반대쪽: b_far 는 범위(10) 안에 적이 없으므로 타겟 없음, b_near·b_mid 는 a 를 본다
+        assert_eq!(w.target(0, b_far), None);
+        assert_eq!(w.target(0, b_near), Some(a));
+        assert_eq!(w.target(0, b_mid), Some(a));
+        // 아군(ally)의 타겟은 적 병사: b_near (거리 5.39) 가 가장 가까움
+        assert_eq!(w.target(0, ally), Some(b_near));
+    }
+
+    #[test]
+    fn each_soldier_has_its_own_range() {
+        let mut w = duel();
+        w.sx[0] = 0.0; w.sy[0] = 0.0; w.sx[1] = 0.0; w.sy[1] = 0.0;   // 같은 자리의 두 아군
+        w.sx[100] = 8.0; w.sy[100] = 0.0;                              // 적: 간격 6.2
+        w.set_range(0, 0, 5.0);
+        w.set_range(0, 1, 7.0);
+        w.update_targets();
+        assert_eq!(w.target(0, 0), None, "범위 5 < 간격 6.2");
+        assert_eq!(w.target(0, 1), Some(100), "범위 7 ≥ 간격 6.2");
+    }
+
+    /// 부대(백부장) 두 진영 + 아군 하나. 외곽 원 간격으로 범위를 판정하는지, 가장 가까운 적을 고르는지
+    #[test]
+    fn unit_level_targets_nearest_enemy_unit_by_circle_gap() {
+        let mut w = World::new(1);
+        w.spawn(4); w.roam = false; w.soldier_collision = false;
+        for (u, f) in [(0, 0), (1, 1), (2, 1), (3, 0)] { w.set_faction(u, f); }
+        // 부대 0 은 원점. 적 1 은 x=100, 적 2 는 x=−60 (더 가까움), 아군 3 은 x=20 (가장 가깝지만 아군)
+        for (u, x) in [(0, 0.0f32), (1, 100.0), (2, -60.0), (3, 20.0)] {
+            let (cx, cy) = (w.sx[u * 100], w.sy[u * 100]);
+            for i in u * 100..(u + 1) * 100 { w.sx[i] += x - cx - 9.9; w.sy[i] += -cy; }   // 방진 중심이 x 가 되도록
+        }
+        w.update_targets();
+        let c = &w.collider;
+        let g2 = gap(c.h[0][0], c.h[0][2]);
+        let g1 = gap(c.h[0][0], c.h[0][1]);
+        assert!(g2 < g1 && g2 > 0.0);
+        w.set_range(1, 0, g2 + 1.0); w.update_targets();
+        assert_eq!(w.target(1, 0), Some(2), "범위 안에 든 가장 가까운 적 부대");
+        w.set_range(1, 0, g2 - 1.0); w.update_targets();
+        assert_eq!(w.target(1, 0), None, "범위 밖");
+        w.set_range(1, 0, g1 + 50.0); w.update_targets();
+        assert_eq!(w.target(1, 0), Some(2), "범위에 둘 다 들어와도 더 가까운 쪽");
+        assert_ne!(w.target(1, 0), Some(3), "아군은 타겟이 아님");
+    }
+
+    /// 만부장 그룹끼리: 군단(만 단위 진영) 두 개가 범위 안으로 들어오면 서로를 타겟으로 삼고, 섞인 그룹은 제외
+    #[test]
+    fn corps_level_targets_and_mixed_groups_are_excluded() {
+        let mut w = World::new(1);
+        w.spawn(200); w.roam = false; w.soldier_collision = false;
+        for i in 0..200 { w.set_faction(i, (i / 100) as u8); }
+        w.shift_units(100, 200, 1500.0, 0.0, true);   // 두 군단을 확실히 떼어 놓음 (초기 배치에서는 외곽 원이 겹쳐 있음)
+        w.update_targets();
+        let d = gap(w.collider.h[2][0], w.collider.h[2][1]);
+        assert!(d > 0.0, "전제: 두 군단은 떨어져 있음 ({d})");
+        w.set_range(3, 0, d - 1.0); w.set_range(3, 1, d + 1.0);
+        w.update_targets();
+        assert_eq!(w.target(3, 0), None, "군단 0 은 범위가 모자람");
+        assert_eq!(w.target(3, 1), Some(0), "군단 1 은 범위 안: 군단 0 을 타겟");
+        // 군단 0 안에 다른 편 부대가 하나라도 섞이면 그 군단은 진영이 없다 → 만 위계 타겟 없음
+        w.set_faction(5, 1);
+        w.update_targets();
+        assert_eq!(w.target(3, 0), None);
+        assert_eq!(w.target(3, 1), None, "섞인 군단은 타겟이 되지도 않음");
+    }
+
+    /// 정답 비교: 전수 검사(O(n²)) 구현과 모든 위계의 타겟이 같아야 한다 (개체별 무작위 범위, 섞인 진영)
+    #[test]
+    fn matches_brute_force_on_all_levels() {
+        let mut w = World::new(7);
+        w.spawn(300); w.roam = false; w.soldier_collision = false;
+        // 만부장 그룹 0·1 은 한 편으로 통일(군단), 그룹 2 는 천부장 단위로 섞음 → 만 위계에서는 0·1 만 진영을 가짐
+        for i in 0..300 { w.set_faction(i, if i < 100 { 0 } else if i < 200 { 1 } else { ((i / 10) % 2) as u8 }); }
+        // 부대를 가깝게 모아 접촉이 많게 함
+        let mut r: u32 = 99;
+        let mut rnd = move || { r ^= r << 13; r ^= r >> 17; r ^= r << 5; (r >> 8) as f32 / 16777216.0 };
+        for u in 0..300 { let (dx, dy) = ((rnd() - 0.5) * 900.0, (rnd() - 0.5) * 900.0); w.shift_units(u, u + 1, dx - (w.units[u].dx - 1200.0), dy - (w.units[u].dy - 900.0), true); }
+        for i in 0..w.soldier_count() { w.set_range(0, i, 4.0 + rnd() * 16.0); }
+        for u in 0..300 { w.set_range(1, u, 20.0 + rnd() * 120.0); }
+        for g in 0..30 { w.set_range(2, g, 60.0 + rnd() * 300.0); }
+        for g in 0..3 { w.set_range(3, g, 200.0 + rnd() * 800.0); }
+        w.update_targets();
+        // 병사
+        let n = w.soldier_count();
+        let mut mismatches = 0;
+        let mut with_target = 0;
+        for a in 0..n {
+            let ua = a / 100;
+            let mut best: Option<(f32, usize)> = None;
+            for b in 0..n {
+                if w.units[b / 100].faction == w.units[ua].faction { continue; }
+                let (dx, dy) = (w.sx[b] - w.sx[a], w.sy[b] - w.sy[a]);
+                let d2 = dx * dx + dy * dy;
+                if d2.sqrt() - 2.0 * SOLDIER_R > w.soldier_range[a] { continue; }
+                if best.map_or(true, |x| d2 < x.0 || (d2 == x.0 && b < x.1)) { best = Some((d2, b)); }
+            }
+            if best.is_some() { with_target += 1; }
+            if best.map(|x| x.1) != w.target(0, a) { mismatches += 1; }
+        }
+        assert_eq!(mismatches, 0, "병사 타겟 불일치 (타겟 있는 병사 {with_target})");
+        assert!(with_target > 100, "전제: 타겟이 있는 병사가 충분해야 함 ({with_target})");
+        // 그룹 위계
+        let c = &w.collider;
+        for (lvl, ranges) in [(0usize, &w.unit_range), (1, &w.g1_range), (2, &w.g2_range)] {
+            let mut found = 0;
+            for e in 0..c.h[lvl].len() {
+                let expect = c.fac[lvl][e].and_then(|f| {
+                    let mut best: Option<(f32, usize)> = None;
+                    for k in 0..c.h[lvl].len() {
+                        if k == e { continue; }
+                        match c.fac[lvl][k] { Some(g) if g != f => {}, _ => continue }
+                        let g = gap(c.h[lvl][e], c.h[lvl][k]);
+                        if g > ranges[e] { continue; }
+                        if best.map_or(true, |x| g < x.0 || (g == x.0 && k < x.1)) { best = Some((g, k)); }
+                    }
+                    best.map(|x| x.1)
+                });
+                if expect.is_some() { found += 1; }
+                assert_eq!(expect, w.target(lvl + 1, e), "위계 {} 개체 {e}", LEVEL_NAMES[lvl + 1]);
+            }
+            assert!(found > 0, "전제: 위계 {} 에서 타겟이 있는 개체가 있어야 함", LEVEL_NAMES[lvl + 1]);
+        }
+    }
+}

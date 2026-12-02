@@ -10,14 +10,17 @@ use crate::world::World;
 
 pub const SOLDIER_R: f32 = 0.9;
 
-type H = (f32, f32, f32); // 원 (x, y, r)
+pub type H = (f32, f32, f32); // 원 (x, y, r)
 
 pub struct SoldierCollider {
     /// 겹침 해소 강도 (1 = 한 프레임에 전부 해소). 낮을수록 부드럽게 밀리지만 돌격 시 서로 통과하기 쉬움
     pub stiffness: f32,
-    h: [Vec<H>; 3],
-    fac: [Vec<Option<u8>>; 3],
+    /// 실제 병사 위치로 계산한 외곽 원: [0]=부대(백부장) [1]=천부장 그룹 [2]=만부장 그룹. 모든 병사는 자기 조상 원 안에 있다
+    pub h: [Vec<H>; 3],
+    /// 노드 안이 전부 같은 진영이면 Some(진영), 섞여 있으면 None
+    pub fac: [Vec<Option<u8>>; 3],
     stack: Vec<(u8, u8, u32, u32)>, // (종류 0=쌍 1=자기자신, 레벨, a, b)
+    pairs: Vec<(u32, u32)>,
     /// 직전 프레임 통계
     pub contacts: u64,       // 겹친 적군 병사 쌍
     pub unit_pairs: u64,     // 병사 검사까지 내려간 부대 쌍
@@ -26,7 +29,7 @@ pub struct SoldierCollider {
 
 impl Default for SoldierCollider {
     fn default() -> Self {
-        SoldierCollider { stiffness: 0.8, h: Default::default(), fac: Default::default(), stack: Vec::new(), contacts: 0, unit_pairs: 0, pairs_checked: 0 }
+        SoldierCollider { stiffness: 0.8, h: Default::default(), fac: Default::default(), stack: Vec::new(), pairs: Vec::new(), contacts: 0, unit_pairs: 0, pairs_checked: 0 }
     }
 }
 
@@ -40,13 +43,11 @@ fn enclose(ch: &[H]) -> H {
 impl SoldierCollider {
     fn kids(&self, lv: usize, k: usize) -> std::ops::Range<usize> { k * 10..((k + 1) * 10).min(self.h[lv - 1].len()) }
 
-    /// apply=true 면 겹친 쌍을 밀어내고, false 면 세기만 한다. 반환 = 겹친 적군 병사 쌍 수
-    pub fn run(&mut self, w: &mut World, apply: bool) -> u64 {
-        self.contacts = 0; self.unit_pairs = 0; self.pairs_checked = 0;
+    /// 부대/천부장/만부장 외곽 원과 진영 정보를 실제 병사 위치로 아래→위로 다시 계산한다 (병사 한 번 훑기)
+    pub fn refit(&mut self, w: &World) {
         let nu = w.units.len();
-        if nu == 0 { return 0; }
-        // 1) 외곽 원 재계산 (실제 병사 위치 기준 → 낙오 병사도 포함하는 보수적 원)
-        self.h[0].clear();
+        for lv in 0..3 { self.h[lv].clear(); self.fac[lv].clear(); }
+        if nu == 0 { return; }
         for u in 0..nu {
             let r = u * UNIT_SIZE..(u + 1) * UNIT_SIZE;
             let (mut mx, mut my) = (0.0, 0.0);
@@ -61,7 +62,11 @@ impl SoldierCollider {
         for lv in 1..3 {
             self.fac[lv] = self.fac[lv - 1].chunks(10).map(|c| if c.iter().all(|f| *f == c[0]) { c[0] } else { None }).collect();
         }
-        // 2) 위에서부터 노드 쌍 순회 (명시적 스택)
+    }
+
+    /// 서로 적인 부대 쌍 중 외곽 원 간격이 margin 이하인 것을 모은다 (a < b). refit 이 먼저 불려 있어야 한다.
+    /// 위에서부터 노드 쌍을 순회: 같은 편만 모인 노드는 건너뛰고, 원이 margin 안에서 안 닿으면 하위 전체를 건너뛴다.
+    pub fn enemy_pairs(&mut self, margin: f32, out: &mut Vec<(u32, u32)>) {
         let top = self.h[2].len();
         self.stack.clear();
         for a in (0..top).rev() {
@@ -81,10 +86,22 @@ impl SoldierCollider {
             }
             if let (Some(fa), Some(fb)) = (self.fac[lv][a], self.fac[lv][b]) { if fa == fb { continue; } }
             let (ha, hb) = (self.h[lv][a], self.h[lv][b]);
-            if (ha.0 - hb.0).hypot(ha.1 - hb.1) >= ha.2 + hb.2 { continue; }
-            if lv == 0 { self.leaf(w, a, b, apply); continue; }
+            if (ha.0 - hb.0).hypot(ha.1 - hb.1) >= ha.2 + hb.2 + margin { continue; }
+            if lv == 0 { out.push((a as u32, b as u32)); continue; }
             for ca in self.kids(lv, a) { for cb in self.kids(lv, b) { self.stack.push((0, (lv - 1) as u8, ca as u32, cb as u32)); } }
         }
+    }
+
+    /// apply=true 면 겹친 쌍을 밀어내고, false 면 세기만 한다. 반환 = 겹친 적군 병사 쌍 수
+    pub fn run(&mut self, w: &mut World, apply: bool) -> u64 {
+        self.contacts = 0; self.unit_pairs = 0; self.pairs_checked = 0;
+        if w.units.is_empty() { return 0; }
+        self.refit(w);
+        let mut pairs = std::mem::take(&mut self.pairs);
+        pairs.clear();
+        self.enemy_pairs(0.0, &mut pairs);
+        for &(a, b) in &pairs { self.leaf(w, a as usize, b as usize, apply); }
+        self.pairs = pairs;
         self.contacts
     }
 

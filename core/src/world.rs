@@ -1,6 +1,7 @@
 use crate::collide::SoldierCollider;
 use crate::formation::{formations, Formation, FORM_COUNT, FORM_SQUARE, UNIT_SIZE};
 use crate::rng::Rng;
+use crate::target::{Targets, DEFAULT_RANGE};
 use std::cmp::Ordering;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -121,6 +122,18 @@ pub struct World {
     /// 적군 병사끼리 충돌 (끄면 병사 충돌 계산을 건너뜀)
     pub soldier_collision: bool,
     pub collider: SoldierCollider,
+    /// 자동공격 타겟 설정 on/off (공격·접근 이동은 아직 없음), 타겟 결과, 개체별 범위
+    pub targeting: bool,
+    /// 타겟을 몇 프레임마다 다시 정할지 (60Hz 로 매 프레임 정할 필요 없음. 기본 6 = 초당 10회)
+    pub target_interval: u32,
+    frame: u64,
+    pub targets: Targets,
+    pub soldier_range: Vec<f32>,
+    pub unit_range: Vec<f32>,
+    pub g1_range: Vec<f32>,
+    pub g2_range: Vec<f32>,
+    pub default_range: [f32; 4],
+    pub soldier_range_max: f32,
     time: f32,
     table: Vec<f32>,
     st2: Vec<St2>,
@@ -163,6 +176,16 @@ impl World {
             noise: 1.0,
             soldier_collision: true,
             collider: SoldierCollider::default(),
+            targeting: true,
+            target_interval: 6,
+            frame: 0,
+            targets: Targets::default(),
+            soldier_range: Vec::with_capacity(CAP_SOLDIERS),
+            unit_range: Vec::new(),
+            g1_range: Vec::new(),
+            g2_range: Vec::new(),
+            default_range: DEFAULT_RANGE,
+            soldier_range_max: DEFAULT_RANGE[0],
             time: 0.0,
             table: (0..TABLE_N).map(|i| (i as f32 / TABLE_N as f32 * TAU).sin()).collect(),
             st2: Vec::new(),
@@ -176,6 +199,8 @@ impl World {
 
     pub fn reset(&mut self) {
         self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear(); self.ph.clear();
+        self.soldier_range.clear(); self.unit_range.clear(); self.g1_range.clear(); self.g2_range.clear();
+        self.targets = Targets::default();
         self.units.clear(); self.st1.clear(); self.st2.clear();
     }
 
@@ -190,7 +215,9 @@ impl World {
             self.sph.push(p);
             let ph = self.rng.f32();
             self.ph.push(ph);
+            self.soldier_range.push(self.default_range[0]);
         }
+        self.unit_range.push(self.default_range[1]);
         self.units.push(Unit {
             first, cx, cy, dx: cx, dy: cy, face: 0.0, form, faction: ((units_len / G2) % 2) as u8, gx: cx, gy: cy, has_goal: false, detached: false, gprev: f32::MAX, gstuck: 0.0,
             has_wo: false, sm: 1.0, stm: 1.0, snt: 0.0, wo: [0.0; 2], wt: 0.0, rt: 0.0, lx: cx, ly: cy,
@@ -542,6 +569,9 @@ impl World {
             c.run(self, true);
             self.collider = c;
         }
+        // 자동공격 타겟 설정 (충돌 단계에서 계산한 외곽 원을 재사용)
+        self.frame += 1;
+        if self.targeting && self.frame % self.target_interval.max(1) as u64 == 0 { self.update_targets_with(self.soldier_collision); }
     }
 
     // ---------- 렌더러용 요약 (LOD) ----------

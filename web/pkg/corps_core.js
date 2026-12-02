@@ -32,6 +32,20 @@ function getArrayF32FromWasm0(ptr, len) {
     return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
 }
 
+let cachedUint32ArrayMemory0 = null;
+
+function getUint32ArrayMemory0() {
+    if (cachedUint32ArrayMemory0 === null || cachedUint32ArrayMemory0.byteLength === 0) {
+        cachedUint32ArrayMemory0 = new Uint32Array(wasm.memory.buffer);
+    }
+    return cachedUint32ArrayMemory0;
+}
+
+function getArrayU32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
@@ -100,11 +114,38 @@ export class Core {
         wasm.core_set_cohesion(this.__wbg_ptr, v);
     }
     /**
+     * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
+     * @param {number} level
+     * @returns {Float32Array}
+     */
+    target_lines(level) {
+        const ret = wasm.core_target_lines(this.__wbg_ptr, level);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @param {boolean} v
+     */
+    set_targeting(v) {
+        wasm.core_set_targeting(this.__wbg_ptr, v);
+    }
+    /**
      * @returns {number}
      */
     soldier_count() {
         const ret = wasm.core_soldier_count(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * 타겟이 있는 개체 수 [병사, 백부장, 천부장, 만부장]
+     * @returns {Uint32Array}
+     */
+    target_counts() {
+        const ret = wasm.core_target_counts(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * @param {number} v
@@ -143,6 +184,13 @@ export class Core {
     formation_radius(k) {
         const ret = wasm.core_formation_radius(this.__wbg_ptr, k);
         return ret;
+    }
+    /**
+     * @param {number} level
+     * @param {number} r
+     */
+    set_default_range(level, r) {
+        wasm.core_set_default_range(this.__wbg_ptr, level, r);
     }
     /**
      * @returns {boolean}
@@ -257,6 +305,15 @@ export class Core {
         return BigInt.asUintN(64, ret);
     }
     /**
+     * @param {number} level
+     * @param {number} idx
+     * @returns {number}
+     */
+    range_of(level, idx) {
+        const ret = wasm.core_range_of(this.__wbg_ptr, level, idx);
+        return ret;
+    }
+    /**
      * @param {boolean} v
      */
     set_roam(v) {
@@ -277,6 +334,24 @@ export class Core {
      */
     set_noise(v) {
         wasm.core_set_noise(this.__wbg_ptr, v);
+    }
+    /**
+     * @param {number} level
+     * @param {number} idx
+     * @param {number} r
+     */
+    set_range(level, idx, r) {
+        wasm.core_set_range(this.__wbg_ptr, level, idx, r);
+    }
+    /**
+     * 타겟 번호, 없으면 -1
+     * @param {number} level
+     * @param {number} idx
+     * @returns {number}
+     */
+    target_of(level, idx) {
+        const ret = wasm.core_target_of(this.__wbg_ptr, level, idx);
+        return ret;
     }
     /**
      * [cx, cy, 목적지x, 목적지y, form, face]
@@ -411,6 +486,7 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     __wbg_init.__wbindgen_wasm_module = module;
     cachedFloat32ArrayMemory0 = null;
+    cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
 
 

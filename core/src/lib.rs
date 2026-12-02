@@ -4,6 +4,7 @@ pub mod collide;
 pub mod formation;
 pub mod raster;
 pub mod rng;
+pub mod target;
 pub mod world;
 
 #[cfg(feature = "wasm")]
