@@ -661,6 +661,13 @@ export class Core {
         wasm.core_set_soldier_approach(this.__wbg_ptr, v);
     }
     /**
+     * 장애물 전장에서의 대결 배치: 가운데 능선(틈 둘)과 진흙·늪·바위가 있는 지형. 전장 중심은 (4000, 4000)
+     * @param {number} separation
+     */
+    setup_duel_obstacles(separation) {
+        wasm.core_setup_duel_obstacles(this.__wbg_ptr, separation);
+    }
+    /**
      * @param {number} x
      * @param {number} y
      * @param {number} r

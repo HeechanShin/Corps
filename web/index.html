@@ -41,6 +41,7 @@
   <label>오른쪽(청색) <select id="planB"></select></label><br>
   <label>왼쪽 수칙 <select id="roeA"></select></label><br>
   <label>오른쪽 수칙 <select id="roeB"></select></label><br>
+  <label><input type="checkbox" id="duelTerrain"> 장애물 전장 (능선 + 틈 2개 + 숲·늪)</label><br>
   <button class="btn" id="duelGo" style="margin-top:6px">대결 시작</button>
   <div id="duelInfo" style="margin-top:4px"></div>
 </div>
@@ -255,10 +256,12 @@ for (const id of ['roeA', 'roeB']) { const s = document.getElementById(id); ROE_
 for (const id of ['planA', 'planB']) { const s = document.getElementById(id); PLAN_NAMES.forEach((n, i) => s.add(new Option(n, i + 1))); }
 document.getElementById('planB').value = 3;
 document.getElementById('duelGo').onclick = () => {
-  core.setup_duel(2500); core.set_roam(false); core.set_color_by_faction(true); core.set_time_scale(timeScale = 2); selected = -1; hideMenu();
+  const obst = document.getElementById('duelTerrain').checked;
+  if (obst) core.setup_duel_obstacles(2500); else { core.terrain_clear(); core.setup_duel(2500); }
+  core.set_roam(false); core.set_color_by_faction(true); core.set_time_scale(timeScale = 2); selected = -1; hideMenu();
   core.set_roe_preset(0, +document.getElementById('roeA').value); core.set_roe_preset(1, +document.getElementById('roeB').value);
   core.set_plan(0, +document.getElementById('planA').value); core.set_plan(1, +document.getElementById('planB').value);
-  window.__corps.setView(0, 0, 0.3);
+  window.__corps.setView(obst ? 4000 : 0, obst ? 4000 : 0, 0.3);
   speedBtn.textContent = '배속 ×2'; roamBtn.textContent = '자유 이동: OFF';
 };
 setInterval(() => {

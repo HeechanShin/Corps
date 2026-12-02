@@ -13,7 +13,7 @@ use std::collections::BinaryHeap;
 const FACTOR: [usize; 4] = [2, 2, 4, 8];
 pub const PATH_R: [f32; 4] = [0.0, 30.0, 140.0, 380.0];
 const INF: u32 = u32::MAX;
-const CACHE: usize = 12;
+const CACHE: usize = 24;
 
 struct Grid { w: usize, h: usize, cs: f32, ok: Vec<bool>, cost: Vec<u32>, ver: u32 }
 struct Flow { lvl: usize, goal: usize, dist: Vec<u32>, ver: u32, used: u64 }
@@ -68,7 +68,14 @@ impl Pather {
     fn flow_index(&mut self, t: &Terrain, lvl: usize, gx: f32, gy: f32) -> Option<usize> {
         self.grid(t, lvl);
         let g = self.grids[lvl].as_ref().unwrap();
-        let mut goal = Self::cell_of(g, gx, gy)?;
+        // 목적지를 거친 격자(칸 여러 개)로 뭉쳐서 흐름장을 공유한다: 적을 쫓는 목적지는 매 프레임 조금씩 움직여서, 칸 단위로 쪼개면
+        // 거의 같은 흐름장을 계속 새로 계산하게 된다 (60초 시뮬레이션에 700회). 최종 접근은 직선 시야가 열리면 직선이라 오차는 문제없다.
+        let q = [4usize, 4, 4, 2][lvl.min(3)];
+        let mut goal = {
+            let c = Self::cell_of(g, gx, gy)?;
+            let (cx, cy) = ((c % g.w) / q * q + q / 2, (c / g.w) / q * q + q / 2);
+            (cy.min(g.h - 1)) * g.w + cx.min(g.w - 1)
+        };
         if !g.ok[goal] {                    // 목적지가 막힌 칸이면 가장 가까운 통과 가능한 칸으로
             let (cx, cy) = ((goal % g.w) as i32, (goal / g.w) as i32);
             let mut found = None;

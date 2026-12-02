@@ -294,6 +294,43 @@ impl World {
     }
 }
 
+impl World {
+    /// 장애물 전장: center 를 중심으로 가운데 능선(큰 장애물)이 세로로 서 있고, 틈이 둘 있다.
+    ///  - 넓은 틈 (폭 450): 위쪽 — 천부장 그룹까지 통과, 군단은 못 지남
+    ///  - 좁은 틈 (폭 140): 아래쪽 — 부대만 통과
+    ///  - 능선 위·아래 끝은 열려 있어 군단 전체는 끝을 돌아가야 한다 (약 +1600px)
+    /// 능선 양옆에는 진흙 숲, 작은 바위, 중간 장애물 조각이 흩어져 있다.
+    pub fn build_obstacle_field(&mut self, center: (f32, f32)) {
+        let (cx, cy) = center;
+        let mut r = crate::rng::Rng::new(11);
+        self.terrain.kind.iter_mut().for_each(|k| *k = 0);
+        let t = &mut self.terrain;
+        // 능선: x ∈ [cx−90, cx+90], y ∈ [cy−1700, cy+1700], 틈 두 곳을 뚫는다 (경계는 울퉁불퉁하게)
+        let mut y = cy - 1700.0;
+        while y < cy + 1700.0 {
+            let in_wide = (cy - 700.0..cy - 250.0).contains(&y);
+            let in_narrow = (cy + 500.0..cy + 640.0).contains(&y);
+            if !in_wide && !in_narrow { t.paint_rect(cx - 90.0 + r.range(-25.0, 25.0), y, cx + 90.0 + r.range(-25.0, 25.0), y + 8.0, KIND_LARGE); }
+            y += 8.0;
+        }
+        // 양옆 진흙 숲 (느려짐)
+        t.paint_circle(cx - 650.0, cy - 500.0, 280.0, KIND_MUD);
+        t.paint_circle(cx + 650.0, cy + 600.0, 280.0, KIND_MUD);
+        t.paint_circle(cx - 500.0, cy + 900.0, 200.0, KIND_SWAMP);
+        t.paint_circle(cx + 500.0, cy - 900.0, 200.0, KIND_SWAMP);
+        // 작은 바위들
+        for _ in 0..30 {
+            let (x, yy) = (cx + r.range(-1500.0, 1500.0), cy + r.range(-1300.0, 1300.0));
+            if (x - cx).abs() < 200.0 { continue; }
+            t.paint_circle(x, yy, r.range(12.0, 24.0), KIND_SMALL);
+        }
+        // 중간 장애물 조각 (천부장 그룹도 못 지남)
+        t.paint_rect(cx - 900.0, cy - 80.0, cx - 840.0, cy + 260.0, KIND_MEDIUM);
+        t.paint_rect(cx + 840.0, cy - 260.0, cx + 900.0, cy + 80.0, KIND_MEDIUM);
+        t.rebuild();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

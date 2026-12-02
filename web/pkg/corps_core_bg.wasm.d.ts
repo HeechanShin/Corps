@@ -84,6 +84,7 @@ export const core_set_time_scale: (a: number, b: number) => void;
 export const core_set_unit_stats: (a: number, b: number, c: number, d: number, e: number) => void;
 export const core_set_use_flow: (a: number, b: number) => void;
 export const core_setup_duel: (a: number, b: number) => void;
+export const core_setup_duel_obstacles: (a: number, b: number) => void;
 export const core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;
 export const core_sim_time: (a: number) => number;
 export const core_soldier_approach: (a: number) => number;

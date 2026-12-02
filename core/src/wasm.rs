@@ -118,6 +118,8 @@ impl Core {
     // ----- 작전(교전 수칙): 군단 m 이 작전을 고르면 천부장 그룹들에게 역할과 단계별 명령을 낸다 -----
     /// 두 군단(0=왼쪽·진영0, 1=오른쪽·진영1)을 마주 보게 배치 (각 1만 명)
     pub fn setup_duel(&mut self, separation: f32) { self.w.setup_duel(separation); }
+    /// 장애물 전장에서의 대결 배치: 가운데 능선(틈 둘)과 진흙·늪·바위가 있는 지형. 전장 중심은 (4000, 4000)
+    pub fn setup_duel_obstacles(&mut self, separation: f32) { self.w.setup_duel_at(separation, false, (4000.0, 4000.0)); self.w.build_obstacle_field((4000.0, 4000.0)); }
     /// 작전 id: 0 없음 1 돌진 2 방어 후 반격 3 측면 기동 4 양익 포위 5 유인 후 역습
     pub fn set_plan(&mut self, corps: usize, id: u8) { self.w.set_plan(corps, crate::tactics::Plan::from_id(id)); }
     pub fn plan_id(&self, corps: usize) -> u8 { self.w.plan_of(corps).id() }

@@ -171,6 +171,10 @@ export class Core {
    * 타겟이 있는 병사가 타겟 병사 쪽으로 걸어감 (슬롯에서 일정 거리까지). 기본 꺼짐
    */
   set_soldier_approach(v: boolean): void;
+  /**
+   * 장애물 전장에서의 대결 배치: 가운데 능선(틈 둘)과 진흙·늪·바위가 있는 지형. 전장 중심은 (4000, 4000)
+   */
+  setup_duel_obstacles(separation: number): void;
   terrain_paint_circle(x: number, y: number, r: number, kind: number): void;
   /**
    * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수
@@ -345,6 +349,7 @@ export interface InitOutput {
   readonly core_set_unit_stats: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_set_use_flow: (a: number, b: number) => void;
   readonly core_setup_duel: (a: number, b: number) => void;
+  readonly core_setup_duel_obstacles: (a: number, b: number) => void;
   readonly core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_sim_time: (a: number) => number;
   readonly core_soldier_approach: (a: number) => number;

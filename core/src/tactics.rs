@@ -79,15 +79,18 @@ impl World {
     pub fn setup_duel(&mut self, separation: f32) { self.setup_duel_ex(separation, false); }
 
     /// swap = true 이면 좌우를 맞바꾼다: 번호가 앞선 군단 0 이 오른쪽(서쪽을 봄), 군단 1 이 왼쪽. 편향이 번호 순서 때문인지 위치(방향) 때문인지 가릴 때 쓴다
-    pub fn setup_duel_ex(&mut self, separation: f32, swap: bool) {
+    pub fn setup_duel_ex(&mut self, separation: f32, swap: bool) { self.setup_duel_at(separation, swap, (0.0, 0.0)); }
+
+    /// 전장 중심이 center 인 대결 배치 (지형은 좌표 0 이상에서만 있으므로 지형 위 전투는 중심을 (4000, 4000) 처럼 옮겨서 한다)
+    pub fn setup_duel_at(&mut self, separation: f32, swap: bool, center: (f32, f32)) {
         self.reset();
         self.spawn(2 * G2);
         self.roam = false;
         for i in 0..self.units.len() { self.set_faction(i, if i < G2 { 0 } else { 1 }); }
         let (c0, c1) = (self.group_center(0, G2).unwrap(), self.group_center(G2, 2 * G2).unwrap());
         let s = if swap { -1.0 } else { 1.0 };
-        self.shift_units(0, G2, s * (-separation / 2.0) - c0.0, -c0.1, true);
-        self.shift_units(G2, 2 * G2, s * (separation / 2.0) - c1.0, -c1.1, true);
+        self.shift_units(0, G2, center.0 + s * (-separation / 2.0) - c0.0, center.1 - c0.1, true);
+        self.shift_units(G2, 2 * G2, center.0 + s * (separation / 2.0) - c1.0, center.1 - c1.1, true);
         for i in 0..self.units.len() {
             let left = (i < G2) != swap;
             let (form, ang) = (self.units[i].form, if left { 0.0 } else { std::f32::consts::PI });
