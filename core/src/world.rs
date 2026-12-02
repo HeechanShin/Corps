@@ -12,6 +12,8 @@ pub const CAP_SOLDIERS: usize = 400_000;
 pub const SPEED_G2: f32 = 25.0;
 pub const SPEED_G1: f32 = 50.0;
 pub const SPEED_UNIT: f32 = 80.0;
+/// 수동 이동 명령 시 부대 행군 속도(px/초). 슬롯(대형)이 이 속도로 목적지를 향해 이동하고 병사는 슬롯을 따라간다.
+pub const MARCH_SPEED: f32 = 100.0;
 pub const ARENA: [f32; 4] = [0.0, 0.0, 6500.0, 5000.0];
 const OFS_G1: f32 = 320.0;
 const OFS_UNIT: f32 = 120.0;
@@ -54,6 +56,14 @@ pub struct Unit {
     pub dy: f32,
     pub face: f32,
     pub form: usize,
+    /// 수동 이동 명령의 목적지 (has_goal 일 때 유효). 부대는 MARCH_SPEED 로 이 지점을 향해 행군
+    pub gx: f32,
+    pub gy: f32,
+    pub has_goal: bool,
+    /// 직접 이동 명령을 받아 지휘관(천부장) 응집력에서 풀려난 부대. 자유 이동 모드에 들어가면 다시 합류한다
+    pub detached: bool,
+    gprev: f32,  // 직전 프레임의 목적지까지 거리 (진전 판정용)
+    gstuck: f32, // 진전이 거의 없는 누적 시간
     // 자유 이동용 상태
     has_wo: bool,
     sm: f32, stm: f32, snt: f32, // 속도 노이즈 상태
@@ -171,7 +181,7 @@ impl World {
             self.ph.push(ph);
         }
         self.units.push(Unit {
-            first, cx, cy, dx: cx, dy: cy, face: 0.0, form,
+            first, cx, cy, dx: cx, dy: cy, face: 0.0, form, gx: cx, gy: cy, has_goal: false, detached: false, gprev: f32::MAX, gstuck: 0.0,
             has_wo: false, sm: 1.0, stm: 1.0, snt: 0.0, wo: [0.0; 2], wt: 0.0, rt: 0.0, lx: cx, ly: cy,
         });
         self.units.len() - 1
@@ -222,14 +232,40 @@ impl World {
         }
     }
 
+    /// 이동 명령: 목적지만 기록한다. 부대(슬롯)는 update 에서 MARCH_SPEED 로 행군하고 병사는 슬롯을 따라간다
+    /// (병사 목표를 목적지로 한 번에 옮기면 병사들이 거리에 비례해 질주해 부대가 길게 늘어난다).
     pub fn order_move(&mut self, ui: usize, x: f32, y: f32) {
         let (a, far, form, face) = {
             let u = &self.units[ui];
-            ((y - u.dy).atan2(x - u.dx), (x - u.cx).hypot(y - u.cy) > 8.0, u.form, u.face)
+            ((y - u.dy).atan2(x - u.dx), (x - u.dx).hypot(y - u.dy) > 8.0, u.form, u.face)
         };
-        self.units[ui].dx = x;
-        self.units[ui].dy = y;
+        let u = &mut self.units[ui];
+        u.gx = x; u.gy = y; u.has_goal = true; u.detached = true; u.gprev = f32::MAX; u.gstuck = 0.0;
         self.apply_formation(ui, form, if far { a } else { face });
+    }
+
+    /// 목적지 (명령이 없으면 현재 앵커)
+    pub fn goal(&self, ui: usize) -> (f32, f32) {
+        let u = &self.units[ui];
+        if u.has_goal { (u.gx, u.gy) } else { (u.dx, u.dy) }
+    }
+
+    /// 수동 이동 명령을 받은 부대를 한 걸음 행군시킨다 (자유 이동 중에는 wander 가 이동을 맡음).
+    /// 다른 부대에 막혀 1초 넘게 진전이 없으면 목적지를 포기하고 멈춘다 (충돌과 계속 싸우지 않도록).
+    fn march(&mut self, dt: f32) {
+        for i in 0..self.units.len() {
+            let u = &mut self.units[i];
+            if !u.has_goal { continue; }
+            let (dx, dy) = (u.gx - u.dx, u.gy - u.dy);
+            let d = dx.hypot(dy);
+            if d < 0.5 { u.has_goal = false; continue; }
+            let step = d.min(MARCH_SPEED * dt);
+            if d > u.gprev - 0.2 * step { u.gstuck += dt } else { u.gstuck = 0.0 }
+            u.gprev = d;
+            if u.gstuck > 1.0 { u.has_goal = false; continue; }
+            let m = step / d;
+            self.shift_units(i, i + 1, dx * m, dy * m, false);
+        }
     }
 
     /// 화면 좌표에서 선택 가능한 부대. 없으면 None
@@ -324,6 +360,7 @@ impl World {
         for g in &g1 {
             for i in g.a..g.b {
                 let u = &self.units[i];
+                if u.detached { continue; }   // 직접 명령한 부대는 지휘관 쪽으로 끌어당기지 않음
                 let (dx, dy) = (g.x - u.cx, g.y - u.cy);
                 let d = dx.hypot(dy);
                 if d > UNIT_LEASH {
@@ -422,6 +459,7 @@ impl World {
         }
         for g in &g1 {
             for i in g.a..g.b {
+                self.units[i].detached = false;   // 자유 이동에 들어가면 다시 지휘관 휘하로 합류
                 if !self.units[i].has_wo {
                     let wo = self.rand_ofs(OFS_UNIT);
                     let (wt, rt) = (self.rng.range(4.0, 10.0), self.rng.range(3.0, 8.0));
@@ -462,7 +500,7 @@ impl World {
 
     pub fn update(&mut self, dt: f32) {
         let dt = dt * self.time_scale;
-        if self.roam { self.wander(dt); }
+        if self.roam { self.wander(dt); } else { self.march(dt); }
         let k = (dt * 3.0).min(1.0);
         for u in &mut self.units {
             u.cx += (u.dx - u.cx) * k;
@@ -567,7 +605,7 @@ mod tests {
         for i in 0..10 { w.order_move(i, tx, ty); }
         let (ax, ay) = (w.units[0].dx + 20.0, w.units[0].dy + 20.0);
         for i in 10..20 { w.order_move(i, ax, ay); }
-        for _ in 0..600 { w.update(1.0 / 30.0); }
+        for _ in 0..1800 { w.update(1.0 / 30.0); }   // 행군(100px/s)으로 도착해 충돌이 정리될 때까지 60초
         let (rough, soft, hard) = (max_overlap(&w, 0), max_overlap(&w, 1), max_overlap(&w, 2));
         assert!(hard < 0.02, "만부장은 겹치면 안 됨: {hard}");
         assert!(soft < 0.3, "천부장은 약간만: {soft}");
@@ -615,6 +653,48 @@ mod tests {
         for _ in 0..1800 { w.update(1.0 / 60.0); }
         let worst = (0..100).map(|i| (w.tx[i] - w.sx[i]).hypot(w.ty[i] - w.sy[i])).fold(0.0, f32::max);
         assert!(worst < 0.5, "정지 후 슬롯 정착 실패: {worst}");
+    }
+
+    #[test]
+    fn long_march_keeps_the_unit_compact_and_arrives() {
+        let mut w = world(1);
+        w.roam = false;
+        let (x, y) = (w.units[0].dx + 3000.0, w.units[0].dy);   // 100px/s → 30초 거리
+        w.order_move(0, x, y);
+        let spread = |w: &World| {
+            let (mut mx, mut my) = (0.0, 0.0);
+            for i in 0..100 { mx += w.sx[i]; my += w.sy[i]; }
+            let (mx, my) = (mx / 100.0, my / 100.0);
+            (0..100).map(|i| (w.sx[i] - mx).hypot(w.sy[i] - my)).fold(0.0, f32::max)
+        };
+        let radius = w.forms[w.units[0].form].radius;
+        let mut worst: f32 = 0.0;
+        for _ in 0..(60 * 20) { w.update(1.0 / 60.0); worst = worst.max(spread(&w)); }
+        // 먼 곳으로 행군하는 동안에도 부대가 대형 반지름의 3배 안에 머문다 (병사가 슬롯을 따라가며 생기는 자연스러운 뒤처짐만 허용.
+        // 이전 방식은 병사 목표를 목적지로 한 번에 옮겨 수백 단위로 늘어났다)
+        assert!(worst < radius * 3.0, "행군 중 최대 퍼짐 {worst} (대형 반지름 {radius})");
+        assert!(w.units[0].has_goal, "20초 시점(2000px)에는 3000px 목적지에 아직 도착 전이어야 함 — 행군 속도 100px/s");
+        for _ in 0..(60 * 20) { w.update(1.0 / 60.0); }
+        assert!(!w.units[0].has_goal && (w.units[0].dx - x).abs() < 1.0, "도착 실패: {}", w.units[0].dx);
+        let off = (0..100).map(|i| (w.tx[i] - w.sx[i]).hypot(w.ty[i] - w.sy[i])).fold(0.0, f32::max);
+        assert!(off < 0.5, "도착 후 슬롯 정착 {off}");
+    }
+
+    #[test]
+    fn ordered_unit_marches_beyond_the_leash_and_stays_there() {
+        let mut w = world(20);   // 천부장 그룹 2개
+        w.roam = false;
+        let (x, y) = (w.units[3].dx + 100.0, w.units[3].dy + 380.0);   // 응집 한계(160)를 훌쩍 넘는 거리
+        w.order_move(3, x, y);
+        for _ in 0..(60 * 10) { w.update(1.0 / 60.0); }
+        let u = &w.units[3];
+        assert!((u.dx - x).hypot(u.dy - y) < 2.0 && !u.has_goal, "도착 실패: ({}, {}) goal=({x}, {y})", u.dx, u.dy);
+        for _ in 0..(60 * 10) { w.update(1.0 / 60.0); }   // 도착 후에도 응집력이 되돌려 끌고 가면 안 됨
+        let u = &w.units[3];
+        assert!((u.dx - x).hypot(u.dy - y) < 2.0, "응집력에 끌려감: ({}, {})", u.dx, u.dy);
+        w.roam = true;                                    // 자유 이동에 들어가면 다시 합류
+        for _ in 0..60 { w.update(1.0 / 60.0); }
+        assert!(!w.units[3].detached);
     }
 
     #[test]

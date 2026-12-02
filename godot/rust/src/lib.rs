@@ -236,7 +236,9 @@ impl CorpsWorld {
 
     fn draw_selection(&mut self) {
         let u = &self.w.units[self.selected as usize];
-        let (cx, cy, dx, dy, form) = (u.cx, u.cy, u.dx, u.dy, u.form);
+        let (gx, gy) = self.w.goal(self.selected as usize);
+        let u = &self.w.units[self.selected as usize];
+        let (cx, cy, dx, dy, form) = (u.cx, u.cy, gx, gy, u.form);
         let r = self.w.forms[form].radius + 4.0;
         let col = Color::from_rgba8(0xf0, 0xd9, 0x8a, 255);
         self.base_mut().draw_rect_ex(Rect2::new(Vector2::new(cx - r, cy - r), Vector2::new(r * 2.0, r * 2.0)), col)
@@ -314,7 +316,7 @@ impl CorpsWorld {
     #[func]
     fn unit_info(&self, ui: i64) -> PackedFloat32Array {
         match self.w.units.get(ui as usize) {
-            Some(u) => PackedFloat32Array::from(&[u.cx, u.cy, u.dx, u.dy, u.form as f32, u.face][..]),
+            Some(u) => { let (gx, gy) = self.w.goal(ui as usize); PackedFloat32Array::from(&[u.cx, u.cy, gx, gy, u.form as f32, u.face][..]) }
             None => PackedFloat32Array::new(),
         }
     }

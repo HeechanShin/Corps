@@ -39,10 +39,11 @@ impl Core {
         if ui < self.w.units.len() { let f = self.w.units[ui].face; self.w.apply_formation(ui, form, f); }
     }
 
-    /// [cx, cy, dx, dy, form, face]
+    /// [cx, cy, 목적지x, 목적지y, form, face]
     pub fn unit_info(&self, ui: usize) -> Vec<f32> {
         let u = &self.w.units[ui];
-        vec![u.cx, u.cy, u.dx, u.dy, u.form as f32, u.face]
+        let (gx, gy) = self.w.goal(ui);
+        vec![u.cx, u.cy, gx, gy, u.form as f32, u.face]
     }
     /// 부대 색 팔레트 (RGB 6색 = 18바이트)
     pub fn palette(&self) -> Vec<u8> { PALETTE.iter().flat_map(|c| *c).collect() }

@@ -251,7 +251,7 @@ export class Core {
         wasm.core_set_noise(this.__wbg_ptr, v);
     }
     /**
-     * [cx, cy, dx, dy, form, face]
+     * [cx, cy, 목적지x, 목적지y, form, face]
      * @param {number} ui
      * @returns {Float32Array}
      */

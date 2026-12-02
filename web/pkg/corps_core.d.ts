@@ -40,7 +40,7 @@ export class Core {
   pick_unit(wx: number, wy: number, zoom: number): number;
   set_noise(v: number): void;
   /**
-   * [cx, cy, dx, dy, form, face]
+   * [cx, cy, 목적지x, 목적지y, form, face]
    */
   unit_info(ui: number): Float32Array;
   unit_size(): number;
