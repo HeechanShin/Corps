@@ -160,6 +160,9 @@ pub struct World {
     pub shk_t: Vec<f32>,
     pub shk_x: Vec<f32>,
     pub shk_y: Vec<f32>,
+    /// 공격 모션(막대 휘두르기): 공격 시작 후 경과 시간(없으면 INFINITY)과 타겟 방향 각도
+    pub swg_t: Vec<f32>,
+    pub swg_a: Vec<f32>,
     pub ox: Vec<f32>,
     pub oy: Vec<f32>,
     pub stat_attacks: u64,
@@ -237,6 +240,8 @@ impl World {
             shk_t: Vec::with_capacity(CAP_SOLDIERS),
             shk_x: Vec::with_capacity(CAP_SOLDIERS),
             shk_y: Vec::with_capacity(CAP_SOLDIERS),
+            swg_t: Vec::with_capacity(CAP_SOLDIERS),
+            swg_a: Vec::with_capacity(CAP_SOLDIERS),
             ox: Vec::with_capacity(CAP_SOLDIERS),
             oy: Vec::with_capacity(CAP_SOLDIERS),
             stat_attacks: 0,
@@ -262,7 +267,7 @@ impl World {
     pub fn reset(&mut self) {
         self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear(); self.ph.clear();
         self.apx.clear(); self.apy.clear(); self.hp.clear(); self.hp_max.clear(); self.atk_power.clear(); self.atk_int.clear();
-        self.atk_cd.clear(); self.shk_t.clear(); self.shk_x.clear(); self.shk_y.clear(); self.ox.clear(); self.oy.clear();
+        self.atk_cd.clear(); self.shk_t.clear(); self.shk_x.clear(); self.shk_y.clear(); self.swg_t.clear(); self.swg_a.clear(); self.ox.clear(); self.oy.clear();
         self.soldier_range.clear(); self.unit_range.clear(); self.g1_range.clear(); self.g2_range.clear();
         self.targets = Targets::default();
         self.units.clear(); self.st1.clear(); self.st2.clear();
@@ -283,7 +288,7 @@ impl World {
             let cd = self.rng.f32() * self.attack_interval;
             self.apx.push(0.0); self.apy.push(0.0);
             self.hp.push(self.default_hp); self.hp_max.push(self.default_hp); self.atk_power.push(self.default_attack); self.atk_int.push(self.attack_interval);
-            self.atk_cd.push(cd); self.shk_t.push(f32::INFINITY); self.shk_x.push(0.0); self.shk_y.push(0.0); self.ox.push(0.0); self.oy.push(0.0);
+            self.atk_cd.push(cd); self.shk_t.push(f32::INFINITY); self.shk_x.push(0.0); self.shk_y.push(0.0); self.swg_t.push(f32::INFINITY); self.swg_a.push(0.0); self.ox.push(0.0); self.oy.push(0.0);
         }
         self.unit_range.push(self.default_range[1]);
         self.units.push(Unit {
@@ -655,6 +660,7 @@ impl World {
         if self.targeting && self.frame % self.target_interval.max(1) as u64 == 0 { self.update_targets_with(self.soldier_collision); }
         if self.attack { self.update_attacks(dt); }
         self.update_shake(dt);
+        self.update_swing(dt);
     }
 
     // ---------- 렌더러용 요약 (LOD) ----------

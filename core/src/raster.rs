@@ -10,6 +10,7 @@ const BG: [u8; 3] = [0x12, 0x17, 0x1a];
 const GRID: [u8; 3] = [0x19, 0x1f, 0x22];
 const GRID_STEP: f32 = 500.0;
 const WHITE: [u8; 3] = [255, 255, 255];
+const STICK: [u8; 3] = [255, 236, 170];   // 공격 막대 색
 
 fn pack(c: [u8; 3]) -> u32 { c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16 | 0xff00_0000 }
 
@@ -41,6 +42,16 @@ impl Raster {
         }
     }
 
+    /// 선분 (기기 픽셀 좌표). 굵기 thick 인 점을 선을 따라 찍는다
+    fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, thick: i32, color: u32) {
+        let len = (x1 - x0).hypot(y1 - y0);
+        let steps = len.ceil().max(1.0) as i32;
+        for s in 0..=steps {
+            let t = s as f32 / steps as f32;
+            self.stamp((x0 + (x1 - x0) * t) as i32 - thick / 2, (y0 + (y1 - y0) * t) as i32 - thick / 2, thick, color);
+        }
+    }
+
     /// 배경+격자+병사. scale = 월드 1단위당 기기 픽셀 수(줌 × devicePixelRatio)
     pub fn render(&mut self, world: &World, cam_x: f32, cam_y: f32, scale: f32, selected: i32, soldiers: bool) {
         let (w, h) = (self.w, self.h);
@@ -68,6 +79,14 @@ impl Raster {
                 let (px, py) = world.render_pos(i);   // 시뮬레이션 위치 + 공격/피격 떨림
                 self.stamp(((px - cam_x) * scale) as i32, ((py - cam_y) * scale) as i32, size, color);
             }
+        }
+        // 공격 막대: 휘두르는 중인 병사의 선분을 그린다 (끝에서 배경색으로 흐려짐)
+        let thick = ((scale * 0.35).round() as i32).max(1);
+        for i in 0..world.soldier_count() {
+            let Some((x0, y0, x1, y1, fade)) = world.swing_segment(i) else { continue };
+            let blend = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * fade).round() as u8;
+            let col = pack([blend(STICK[0], BG[0]), blend(STICK[1], BG[1]), blend(STICK[2], BG[2])]);
+            self.line((x0 - cam_x) * scale, (y0 - cam_y) * scale, (x1 - cam_x) * scale, (y1 - cam_y) * scale, thick, col);
         }
     }
 }
@@ -111,6 +130,27 @@ mod tests {
         for i in 0..100 { w.sx[i] = -50.0; w.sy[i] = 500.0; }
         r.render(&w, 0.0, 0.0, 1.0, -1, true);                       // 화면 밖: 패닉 없이 무시
         assert!(r.out.iter().all(|p| *p == pack(BG) || *p == pack(GRID)));
+    }
+
+    #[test]
+    fn swinging_stick_is_drawn_toward_the_target_and_fades_out() {
+        let mut w = world_with_all_soldiers_at(20.0, 20.0);
+        for i in 1..100 { w.sx[i] = 500.0; w.sy[i] = 500.0; }     // 병사 0 만 화면 안
+        w.swg_t[0] = crate::combat::SWING_T * 0.5; w.swg_a[0] = 0.0; // 휘두르기 한가운데: 타겟 방향(+x)
+        let mut r = Raster::new(); r.resize(64, 64);
+        r.render(&w, 0.0, 0.0, 1.0, -1, true);
+        let stick = |r: &Raster, x: usize, y: usize| r.out[y * 64 + x];
+        assert_eq!(stick(&r, 23, 20), pack(STICK), "막대가 +x 방향으로 그려짐 (병사 중심에서 1.0~4.2 떨어진 곳)");
+        assert_eq!(stick(&r, 10, 20), pack(BG), "반대쪽에는 없음");
+        // 끝(fade=1)에는 배경색과 같아져 사라짐
+        w.swg_t[0] = crate::combat::SWING_T * 0.9999;
+        r.render(&w, 0.0, 0.0, 1.0, -1, true);
+        let c = stick(&r, 23, 20);
+        assert!(c == pack(BG) || (c & 255) < 0x30 + 0x12, "끝에서는 배경에 가깝게 흐려짐 {c:#x}");
+        // 휘두르지 않으면 안 그려짐
+        w.swg_t[0] = f32::INFINITY;
+        r.render(&w, 0.0, 0.0, 1.0, -1, true);
+        assert_eq!(stick(&r, 23, 20), pack(BG));
     }
 
     #[test]

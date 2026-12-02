@@ -1,10 +1,11 @@
 //! 공격 (병사 단위). 능력치(체력·공격력·공격속도)는 병사별 f32 배열이고, 공격이 맞으면 피해가 체력에서 빠진다.
 //! 체력이 0 이 되어도 아직 죽지는 않는다 (사망 처리는 다음 단계).
 //! 타겟(`targets.soldier`)이 접촉 거리(`attack_range`, 병사 원 사이 간격) 안이면 `attack_interval` 마다 공격한다.
-//!   - 공격한 병사: 타겟 방향으로 살짝 떨림
-//!   - 맞은 병사:   맞은 반대 방향(공격자로부터 멀어지는 쪽)으로 살짝 떨림
-//! 떨림은 **렌더 전용 오프셋**(`ox`,`oy`)이다. 시뮬레이션 위치(`sx`,`sy`)·충돌·대형은 건드리지 않는다.
-//! 오프셋 = 방향 × 진폭 × sin(2π·f·t) × (1 − t/T): 몇 번 흔들리고 선형으로 잦아든다.
+//!   - 공격한 병사: 막대 하나가 나와 타겟 쪽으로 휘두르고 사라진다 (공격 모션)
+//!   - 맞은 병사:   맞은 반대 방향(공격자로부터 멀어지는 쪽)으로 살짝 떨림 (피격 모션)
+//! 두 모션 모두 **렌더 전용**이다. 시뮬레이션 위치(`sx`,`sy`)·충돌·대형은 건드리지 않는다.
+//! 피격 오프셋 = 방향 × 진폭 × sin(2π·f·t) × (1 − t/T): 몇 번 흔들리고 선형으로 잦아든다.
+//! 공격 막대: 병사 중심에서 길이 STICK_LEN 의 선분이 타겟 방향 ±(SWING_ARC/2) 를 SWING_T 동안 쓸고(smoothstep) 사라진다.
 use crate::collide::SOLDIER_R;
 use crate::world::World;
 use std::f32::consts::TAU;
@@ -12,8 +13,12 @@ use std::f32::consts::TAU;
 /// 떨림 지속 시간(초), 주파수(Hz), 진폭(월드 단위. 병사 간격 2.2 의 절반 이하)
 pub const SHAKE_T: f32 = 0.25;
 pub const SHAKE_HZ: f32 = 16.0;
-pub const AMP_ATTACK: f32 = 0.9;
 pub const AMP_HIT: f32 = 0.7;
+/// 공격 막대: 휘두르는 시간(초), 휘두르는 각도 폭(rad, 약 110°), 막대 길이와 시작 거리(병사 중심에서, 월드 단위)
+pub const SWING_T: f32 = 0.22;
+pub const SWING_ARC: f32 = 1.9;
+pub const STICK_LEN: f32 = 3.2;
+pub const STICK_START: f32 = 1.0;
 
 impl World {
     /// 타겟이 접촉 거리 안에 있고 쿨다운이 끝난 병사가 공격한다 (공격자·피격자 모두 떨림 시작)
@@ -31,8 +36,8 @@ impl World {
             if d < 1e-4 || d - 2.0 * SOLDIER_R > self.attack_range { continue; }
             let (ux, uy) = (dx / d, dy / d);
             self.atk_cd[a] = self.atk_int[a];                          // 공격속도: 공격 간격(초). 병사별 값 (업그레이드로 변경 가능)
-            self.shk_t[a] = 0.0; self.shk_x[a] = ux * AMP_ATTACK; self.shk_y[a] = uy * AMP_ATTACK;   // 공격: 타겟 방향
-            self.shk_t[b] = 0.0; self.shk_x[b] = ux * AMP_HIT;    self.shk_y[b] = uy * AMP_HIT;      // 피격: 맞은 반대(공격자에서 멀어지는) 방향
+            self.swg_t[a] = 0.0; self.swg_a[a] = uy.atan2(ux);                                      // 공격: 막대가 타겟 쪽으로 휘둘러짐
+            self.shk_t[b] = 0.0; self.shk_x[b] = ux * AMP_HIT; self.shk_y[b] = uy * AMP_HIT;        // 피격: 맞은 반대(공격자에서 멀어지는) 방향으로 떨림
             self.stat_attacks += 1;
             // 피해: 공격자의 공격력만큼 체력이 줄어든다 (0 아래로는 내려가지 않음)
             let dealt = self.atk_power[a].min(self.hp[b]);
@@ -97,6 +102,31 @@ impl World {
         }
     }
 
+    /// 공격 막대 진행 (공격 기능을 꺼도 진행 중인 모션은 끝까지 재생)
+    pub fn update_swing(&mut self, dt: f32) {
+        let n = self.soldier_count();
+        if self.swg_t.len() != n { return; }
+        for i in 0..n {
+            let t = self.swg_t[i];
+            if t >= SWING_T { continue; }
+            let t = t + dt;
+            self.swg_t[i] = if t >= SWING_T { f32::INFINITY } else { t };
+        }
+    }
+
+    /// 지금 휘두르는 공격 막대의 선분 (x0, y0, x1, y1, 흐려짐 0~1). 휘두르는 중이 아니면 None
+    pub fn swing_segment(&self, i: usize) -> Option<(f32, f32, f32, f32, f32)> {
+        let t = *self.swg_t.get(i)?;
+        if t >= SWING_T { return None; }
+        let p = t / SWING_T;
+        let e = p * p * (3.0 - 2.0 * p);                              // smoothstep: 처음과 끝은 느리고 가운데가 빠름
+        let ang = self.swg_a[i] + (e - 0.5) * SWING_ARC;               // 타겟 방향 -ARC/2 → +ARC/2
+        let (x, y) = self.render_pos(i);
+        let (c, s) = (ang.cos(), ang.sin());
+        let fade = ((p - 0.6) / 0.4).clamp(0.0, 1.0);                  // 마지막 40% 동안 사라짐
+        Some((x + c * STICK_START, y + s * STICK_START, x + c * (STICK_START + STICK_LEN), y + s * (STICK_START + STICK_LEN), fade))
+    }
+
     /// 화면에 그릴 병사 위치 (시뮬레이션 위치 + 떨림 오프셋)
     pub fn render_pos(&self, i: usize) -> (f32, f32) { (self.sx[i] + self.ox[i], self.sy[i] + self.oy[i]) }
 }
@@ -119,26 +149,46 @@ mod tests {
     }
 
     #[test]
-    fn attacker_shakes_toward_target_and_victim_away_from_attacker_render_only() {
-        let mut w = pair(1.0);                       // 간격 1.0 ≤ attack_range(2.0), 타겟 범위(10) 안
+    fn attacker_swings_a_stick_toward_target_and_only_the_victim_shakes_render_only() {
+        let mut w = pair(1.0);                       // 간격 1.0 ≤ attack_range(2.0), 타겟 범위(10) 안. 타겟 b 는 +x 방향
         let (sx3, sx100) = (w.sx[3], w.sx[100]);
-        let (mut max_a, mut min_a, mut max_b, mut min_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        let mut first_seen = None;
-        for f in 0..30 {
+        let (mut seen_swing, mut max_hit, mut min_hit) = (false, 0.0f32, 0.0f32);
+        let mut angles = Vec::new();
+        for _ in 0..30 {
             w.update(1.0 / 60.0);
-            if w.ox[3].abs() > 1e-6 && first_seen.is_none() { first_seen = Some((f, w.ox[3], w.ox[100])); }
-            max_a = max_a.max(w.ox[3]); min_a = min_a.min(w.ox[3]); max_b = max_b.max(w.ox[100]); min_b = min_b.min(w.ox[100]);
-            assert!(w.oy[3].abs() < 1e-6 && w.oy[100].abs() < 1e-6, "공격 축(+x)과 수직인 떨림은 없음");
+            assert!(w.ox[3].abs() < 1e-6 && w.oy[3].abs() < 1e-6, "공격자는 떨리지 않음 (막대만 휘두름)");
+            if let Some((x0, y0, x1, y1, fade)) = w.swing_segment(3) {
+                seen_swing = true;
+                assert!(((x1 - x0).hypot(y1 - y0) - STICK_LEN).abs() < 1e-4, "막대 길이");
+                assert!((0.0..=1.0).contains(&fade));
+                angles.push((y1 - y0).atan2(x1 - x0));
+            }
+            max_hit = max_hit.max(w.ox[100]); min_hit = min_hit.min(w.ox[100]);
+            assert!(w.oy[100].abs() < 1e-6, "공격 축(+x)과 수직인 떨림은 없음");
         }
-        let (_, oa, ob) = first_seen.expect("공격이 일어나 떨림이 시작되어야 함");
-        // 첫 움직임: 공격자는 타겟 방향(+x), 피격자는 공격자에서 멀어지는 방향(+x)으로
-        assert!(oa > 0.0 && ob > 0.0, "처음 움직임 방향 공격자 {oa}, 피격자 {ob}");
-        // 떨림: 앞뒤로 흔들림 (양쪽 부호 모두), 진폭은 설정한 값 이하
-        assert!(min_a < -0.05 && min_b < -0.05, "되돌아오며 떨림");
-        assert!(max_a <= AMP_ATTACK + 1e-4 && max_b <= AMP_HIT + 1e-4);
+        assert!(seen_swing, "공격이 일어나 막대가 휘둘러져야 함");
+        // 막대는 타겟 방향(+x, 각도 0)의 앞뒤로 ARC 만큼 쓸고 지나간다: 처음 -ARC/2 쪽 → 끝 +ARC/2 쪽, 가운데는 거의 0
+        let (first, last) = (angles[0], *angles.last().unwrap());
+        assert!(first < -0.5 && last > 0.5, "휘두르는 방향 {first} → {last}");
+        assert!(angles.iter().any(|a| a.abs() < 0.25), "중간에는 타겟 방향을 지난다");
+        assert!(angles.windows(2).all(|p| p[1] >= p[0] - 1e-5), "한 방향으로 휘두름(되돌아오지 않음)");
+        assert!(first >= -SWING_ARC / 2.0 - 1e-3 && last <= SWING_ARC / 2.0 + 1e-3);
+        // 피격: 공격자에서 멀어지는 방향(+x)으로 먼저 움직이고 되돌아오며 떨림, 진폭은 설정 이하
+        assert!(max_hit > 0.05 && min_hit < -0.05 && max_hit <= AMP_HIT + 1e-4, "피격 떨림 {min_hit}..{max_hit}");
         // 렌더 전용: 시뮬레이션 위치는 그대로
-        assert_eq!((w.sx[3], w.sx[100]), (sx3, sx100), "떨림은 시뮬레이션 위치를 바꾸지 않음");
+        assert_eq!((w.sx[3], w.sx[100]), (sx3, sx100), "모션은 시뮬레이션 위치를 바꾸지 않음");
         assert!(w.stat_attacks >= 1);
+    }
+
+    #[test]
+    fn stick_swing_ends_and_disappears() {
+        let mut w = pair(1.0);
+        let mut started = false;
+        for _ in 0..30 { w.update(1.0 / 60.0); if w.swing_segment(3).is_some() { started = true; break; } }   // 타겟은 6프레임마다 정해짐
+        assert!(started, "공격 직후 막대가 보임");
+        w.attack = false;                                   // 공격을 꺼도 진행 중인 모션은 끝까지, 끝나면 사라짐
+        for _ in 0..30 { w.update(1.0 / 60.0); }
+        assert!(w.swing_segment(3).is_none() && w.swg_t[3].is_infinite(), "막대가 사라져야 함");
     }
 
     #[test]
