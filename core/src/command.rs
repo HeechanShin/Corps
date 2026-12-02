@@ -177,6 +177,9 @@ impl World {
                     };
                     let (dx, dy) = (ht.0 - he.0, ht.1 - he.1);
                     let d = dx.hypot(dy);
+                    // 장애물에 가로막혀 직선으로 갈 수 없으면 흐름장 방향으로 돌아서 접근 (그 위계가 지날 수 있는 길로)
+                    let flow = if g > 0.0 && self.use_flow { self.pathing.direction(&self.terrain, lvl + 1, he.0, he.1, ht.0, ht.1) } else { None };
+                    if let Some((ux, uy, _, false)) = flow { eng[lvl][e] = Some((ux * ratio[lvl], uy * ratio[lvl])); continue; }
                     let m = if g <= 0.0 || d < 1e-3 { 0.0 } else { (g / max_step).min(ratio[lvl]) / d };   // 앞줄이 맞닿는 지점에서 정확히 멈춤
                     eng[lvl][e] = Some((dx * m, dy * m));
                 }
@@ -463,5 +466,32 @@ mod tests {
             for _ in 0..20 { w.update(1.0 / 60.0); }
             println!("회피 {avoid}: 3000부대(30만) 이동 중 프레임 {:?}", s.elapsed() / 20);
         }
+    }
+
+    /// 교전 접근도 흐름장을 탄다: 벽 너머의 적을 타겟으로 잡아도 직선으로 가다 막히지 않고 틈을 돌아가 교전한다
+    #[test]
+    fn engagement_approach_goes_around_a_wall_to_reach_the_enemy() {
+        use crate::terrain::KIND_LARGE;
+        let run = |flow: bool| {
+            let mut w = World::new(1);
+            w.spawn(2); w.roam = false;
+            w.set_faction(0, 0); w.set_faction(1, 1);
+            w.set_default_range(1, 500.0);            // 부대 타겟 범위 500: 벽 너머의 적도 보임
+            w.use_flow = flow;
+            let (x, y) = (w.units[0].dx, w.units[0].dy);
+            // B 를 벽 건너편 같은 높이에 둔다. 벽에는 아래쪽(y+450)에만 틈
+            let (bx, by) = (w.units[1].dx, w.units[1].dy);
+            w.shift_units(1, 2, x + 300.0 - bx, y - by, true);
+            w.terrain.paint_rect(x + 120.0, y - 3000.0, x + 180.0, y + 350.0, KIND_LARGE);
+            w.terrain.paint_rect(x + 120.0, y + 600.0, x + 180.0, y + 4000.0, KIND_LARGE);
+            w.terrain.rebuild();
+            w.attack_move(0, x + 900.0, y);
+            for _ in 0..(60 * 60) { w.update(1.0 / 60.0); }
+            (w.stat_deaths, w.unit_alive[1])
+        };
+        let (d_on, b_on) = run(true);
+        let (d_off, _) = run(false);
+        assert_eq!(d_off, 0, "흐름장이 없으면 벽 앞에서 막혀 교전하지 못함");
+        assert!(d_on > 0 && b_on < 100, "흐름장이 있으면 틈을 돌아가 교전 (사망 {d_on}, B 생존 {b_on})");
     }
 }

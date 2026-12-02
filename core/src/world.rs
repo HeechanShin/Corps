@@ -460,12 +460,15 @@ impl World {
             }
             let mut children: Vec<[f32; 2]> = Vec::with_capacity(G1);
             if l.size == G1 {
-                for (k, u) in self.units[a..b].iter().enumerate() { if self.unit_alive[a + k] > 0 { children.push([u.cx, u.cy]); } }
+                // 직접 명령으로 따로 떨어져 나간 부대(detached)는 그룹 중심·크기에서 뺀다 (전부 떨어져 나갔으면 모두 포함)
+                for (k, u) in self.units[a..b].iter().enumerate() { if self.unit_alive[a + k] > 0 && !u.detached { children.push([u.cx, u.cy]); } }
+                if children.is_empty() { for (k, u) in self.units[a..b].iter().enumerate() { if self.unit_alive[a + k] > 0 { children.push([u.cx, u.cy]); } } }
             } else {
                 let mut t = a;
                 while t < b {
                     let tb = (t + G1).min(b);
-                    let pts: Vec<[f32; 2]> = (t..tb).filter(|&k| self.unit_alive[k] > 0).map(|k| [self.units[k].cx, self.units[k].cy]).collect();
+                    let mut pts: Vec<[f32; 2]> = (t..tb).filter(|&k| self.unit_alive[k] > 0 && !self.units[k].detached).map(|k| [self.units[k].cx, self.units[k].cy]).collect();
+                    if pts.is_empty() { pts = (t..tb).filter(|&k| self.unit_alive[k] > 0).map(|k| [self.units[k].cx, self.units[k].cy]).collect(); }
                     if !pts.is_empty() { children.push(center(&pts)); }
                     t = tb;
                 }
@@ -528,7 +531,7 @@ impl World {
             let d = dx.hypot(dy);
             if d > G1_LEASH {
                 let m = (d - G1_LEASH) * COH_K * f / d;
-                self.shift_units(g.a, g.b, dx * m, dy * m, false);
+                for i in g.a..g.b { if !self.units[i].detached { self.shift_units(i, i + 1, dx * m, dy * m, false); } }   // 따로 움직이는 부대는 끌고 가지 않음
             }
         }
     }

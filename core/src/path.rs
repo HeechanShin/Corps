@@ -131,16 +131,20 @@ impl Pather {
         let c = Self::cell_of(g, x, y)?;
         let (w, h) = (g.w as i32, g.h as i32);
         let (cx, cy) = ((c % g.w) as i32, (c / g.w) as i32);
-        // 자기 칸이 막힌 칸(지형이 살짝 밀어낸 직후)이면 가까운 통과 가능한 칸의 값을 쓴다
+        // 자기 칸이 막힌 칸(지형이 살짝 밀어낸 직후 장애물 가까이 선 경우)이면, 가까운 통과 가능한 칸 중 값이 가장 작은 칸으로 향한다
         let here = if f.dist[c] != INF { f.dist[c] } else {
-            let mut best = INF;
-            for dy in -2i32..=2 { for dx in -2i32..=2 {
+            let (mut best, mut bx, mut by) = (INF, 0.0f32, 0.0f32);
+            for dy in -3i32..=3 { for dx in -3i32..=3 {
                 let (nx, ny) = (cx + dx, cy + dy);
                 if nx < 0 || ny < 0 || nx >= w || ny >= h { continue; }
-                best = best.min(f.dist[ny as usize * g.w + nx as usize]);
+                let d = f.dist[ny as usize * g.w + nx as usize];
+                if d < best { best = d; bx = (nx as f32 + 0.5) * g.cs; by = (ny as f32 + 0.5) * g.cs; }
             } }
             if best == INF { return None; }
-            best.saturating_add(20)
+            let (ex, ey) = (bx - x, by - y);
+            let n = ex.hypot(ey);
+            if n < 1e-3 { return None; }
+            return Some((ex / n, ey / n, best as f32 / 10.0 * g.cs + n, false));
         };
         // 이웃 칸으로 내려가는 기울기의 합 → 방향
         let (mut vx, mut vy) = (0.0f32, 0.0f32);

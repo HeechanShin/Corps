@@ -251,7 +251,7 @@ impl World {
         if self.terrain.masks[1].any {
             for i in 0..nu {
                 if self.unit_alive[i] == 0 { continue; }
-                let r = self.collider.h[0].get(i).map(|h| h.2).filter(|r| *r >= 0.0).unwrap_or(MOVER_R[1]);
+                let r = self.collider.h[0].get(i).map(|h| h.2).filter(|r| *r >= 0.0).unwrap_or(crate::path::PATH_R[1]).min(crate::path::PATH_R[1]);   // 길찾기가 가정한 반지름 이하로 (흐름장이 열어 준 길은 실제로 통과)
                 let (x, y) = (self.units[i].dx, self.units[i].dy);
                 if let Some((dx, dy)) = self.terrain.masks[1].push_out(x, y, r) { self.push_unit(i, i + 1, dx, dy); }
             }
@@ -268,7 +268,7 @@ impl World {
                 let (mut x, mut y) = (0.0f32, 0.0f32);
                 for &i in &core { x += self.units[i].dx; y += self.units[i].dy; }
                 let (x, y) = (x / core.len() as f32, y / core.len() as f32);
-                let r = core.iter().map(|&i| (self.units[i].dx - x).hypot(self.units[i].dy - y)).fold(0.0f32, f32::max) + MOVER_R[1];
+                let r = (core.iter().map(|&i| (self.units[i].dx - x).hypot(self.units[i].dy - y)).fold(0.0f32, f32::max) + MOVER_R[1]).min(crate::path::PATH_R[lvl]);
                 if let Some((dx, dy)) = self.terrain.masks[lvl].push_out(x, y, r) {
                     for &i in &core { self.push_unit(i, i + 1, dx, dy); }
                 }
