@@ -62,14 +62,13 @@ pub struct Unit {
     pub faction: u8,
     /// 공격 명령(어택땅) 중: 목적지로 이동하다 적을 만나면 교전하고, 이 부대의 병사는 전원 교전에 동원된다
     pub attack_cmd: bool,
-    /// 수동 이동 명령의 목적지 (has_goal 일 때 유효). 부대는 MARCH_SPEED 로 이 지점을 향해 행군
+    /// (읽기용 미러, command.rs 가 갱신) 이 부대에 걸린 이동 명령 목적지 — 부대/천부장/만부장 단위 중 가장 낮은 단위의 것.
+    /// 실제 명령은 `World::orders` 에 단위별로 따로 저장된다
     pub gx: f32,
     pub gy: f32,
     pub has_goal: bool,
     /// 직접 이동 명령을 받아 지휘관(천부장) 응집력에서 풀려난 부대. 자유 이동 모드에 들어가면 다시 합류한다
     pub detached: bool,
-    gprev: f32,  // 직전 프레임의 목적지까지 거리 (진전 판정용)
-    gstuck: f32, // 진전이 거의 없는 누적 시간
     // 자유 이동용 상태
     has_wo: bool,
     sm: f32, stm: f32, snt: f32, // 속도 노이즈 상태
@@ -79,6 +78,19 @@ pub struct Unit {
     lx: f32,
     ly: f32,
 }
+
+/// 한 지휘 단위(부대/천부장 그룹/만부장 그룹)에 걸린 이동·공격 명령. 단위마다 따로, 동시에 걸 수 있다
+#[derive(Clone, Copy)]
+pub struct Order {
+    pub active: bool,
+    /// 공격 명령(어택땅): 이 단위와 그 하위 전체가 도중에 만나는 적과 교전한다
+    pub attack: bool,
+    pub gx: f32,
+    pub gy: f32,
+    pub(crate) prev: f32,   // 직전 프레임의 목적지까지 거리 (진전 판정용)
+    pub(crate) stuck: f32,  // 진전이 거의 없는 누적 시간
+}
+impl Default for Order { fn default() -> Self { Order { active: false, attack: false, gx: 0.0, gy: 0.0, prev: f32::MAX, stuck: 0.0 } } }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Group {
@@ -115,6 +127,12 @@ pub struct World {
     pub sph: Vec<f32>,
     pub ph: Vec<f32>, // 병사별 노이즈 위상 [0,1)
     pub units: Vec<Unit>,
+    /// 단위별 명령: [0]=부대(백부장) [1]=천부장 그룹 [2]=만부장 그룹. 동시에 여러 단위·여러 위치에 걸 수 있다
+    pub orders: [Vec<Order>; 3],
+    /// 명령 가중치 [백부장, 천부장, 만부장]: 부대의 이동 = 세 단위 명령의 의도 방향의 가중 평균
+    pub intent_w: [f32; 3],
+    /// 천부장 단위 명령을 받아 만부장 응집력에서 풀려난 천부장 그룹
+    pub g1_detached: Vec<bool>,
     pub forms: Vec<Formation>,
     rng: Rng,
     pub roam: bool,
@@ -225,6 +243,9 @@ impl World {
             sph: Vec::with_capacity(CAP_SOLDIERS),
             ph: Vec::with_capacity(CAP_SOLDIERS),
             units: Vec::new(),
+            orders: [Vec::new(), Vec::new(), Vec::new()],
+            intent_w: [0.4, 0.6, 1.0],
+            g1_detached: Vec::new(),
             forms: formations(),
             rng: Rng::new(seed),
             roam: true,
@@ -303,6 +324,8 @@ impl World {
         self.soldier_range.clear(); self.unit_range.clear(); self.g1_range.clear(); self.g2_range.clear();
         self.targets = Targets::default();
         self.units.clear(); self.st1.clear(); self.st2.clear();
+        for o in &mut self.orders { o.clear(); }
+        self.g1_detached.clear();
     }
 
     pub fn make_unit(&mut self, cx: f32, cy: f32, form: usize) -> usize {
@@ -325,8 +348,11 @@ impl World {
         self.unit_range.push(self.default_range[1]);
         self.unit_alive.push(UNIT_SIZE as u32);
         self.pack_dirty.push(false); self.pack_cd.push(0.0);
+        self.orders[0].push(Order::default());
+        if units_len % G1 == 0 { self.orders[1].push(Order::default()); self.g1_detached.push(false); }
+        if units_len % G2 == 0 { self.orders[2].push(Order::default()); }
         self.units.push(Unit {
-            first, cx, cy, dx: cx, dy: cy, face: 0.0, form, faction: ((units_len / G2) % 2) as u8, attack_cmd: false, gx: cx, gy: cy, has_goal: false, detached: false, gprev: f32::MAX, gstuck: 0.0,
+            first, cx, cy, dx: cx, dy: cy, face: 0.0, form, faction: ((units_len / G2) % 2) as u8, attack_cmd: false, gx: cx, gy: cy, has_goal: false, detached: false,
             has_wo: false, sm: 1.0, stm: 1.0, snt: 0.0, wo: [0.0; 2], wt: 0.0, rt: 0.0, lx: cx, ly: cy,
         });
         self.units.len() - 1
@@ -376,71 +402,6 @@ impl World {
             self.ty[sold[i]] = wy[slot[i]];
         }
         if self.unit_alive[ui] < UNIT_SIZE as u32 { self.pack_unit(ui); }   // 죽은 병사가 있으면 남은 병사를 대형 앞쪽 슬롯에 다시 채움
-    }
-
-    /// 이동 명령: 목적지만 기록한다. 부대(슬롯)는 update 에서 MARCH_SPEED 로 행군하고 병사는 슬롯을 따라간다
-    /// (병사 목표를 목적지로 한 번에 옮기면 병사들이 거리에 비례해 질주해 부대가 길게 늘어난다).
-    pub fn order_move(&mut self, ui: usize, x: f32, y: f32) {
-        let (a, far, form, face) = {
-            let u = &self.units[ui];
-            ((y - u.dy).atan2(x - u.dx), (x - u.dx).hypot(y - u.dy) > 8.0, u.form, u.face)
-        };
-        let u = &mut self.units[ui];
-        u.gx = x; u.gy = y; u.has_goal = true; u.detached = true; u.gprev = f32::MAX; u.gstuck = 0.0;
-        self.apply_formation(ui, form, if far { a } else { face });
-    }
-
-    /// 공격 명령 (스타크래프트의 어택땅): 목적지로 이동하되, 도중에 적 부대를 만나면 멈춰서 교전하고
-    /// (이 부대의 병사는 전원 교전에 동원), 적이 없어지면 다시 목적지로 이동한다. 도착하고 적도 없으면 명령이 끝난다.
-    /// 자동 전투는 접촉한 앞줄만 싸우지만, 공격 명령 중인 부대는 모든 병사가 타겟을 찾아 다가가 싸운다.
-    pub fn attack_move(&mut self, ui: usize, x: f32, y: f32) {
-        if ui >= self.units.len() { return; }
-        self.order_move(ui, x, y);
-        self.units[ui].attack_cmd = true;
-    }
-
-    /// 목적지 (명령이 없으면 현재 앵커)
-    pub fn goal(&self, ui: usize) -> (f32, f32) {
-        let u = &self.units[ui];
-        if u.has_goal { (u.gx, u.gy) } else { (u.dx, u.dy) }
-    }
-
-    /// 수동 이동 명령을 받은 부대를 한 걸음 행군시킨다 (자유 이동 중에는 wander 가 이동을 맡음).
-    /// 다른 부대에 막혀 1초 넘게 진전이 없으면 목적지를 포기하고 멈춘다 (충돌과 계속 싸우지 않도록).
-    fn march(&mut self, dt: f32) {
-        let nu = self.units.len();
-        for i in 0..nu {
-            if self.unit_alive[i] == 0 { let u = &mut self.units[i]; u.has_goal = false; u.attack_cmd = false; continue; }   // 전멸
-            // 공격 명령(어택땅) 중 적 부대를 만났으면 행군을 멈추고 교전한다: 타겟 부대 쪽으로 걸어 붙고(앞줄이 맞닿으면 멈춤),
-            // 이 부대의 병사는 전원 동원된다 (target.rs: 타겟 범위·슬롯 이탈 한계 확대). 적이 없어지면 다시 목적지로 행군.
-            let engaged = self.units[i].attack_cmd && self.targets.unit.get(i).map_or(false, |t| *t >= 0);
-            if engaged {
-                self.units[i].gstuck = 0.0;
-                let t = self.targets.unit[i] as usize;
-                if self.collider.h[0].len() == nu && t < nu {
-                    let (he, ht) = (self.collider.h[0][i], self.collider.h[0][t]);
-                    let g = crate::target::gap(he, ht);
-                    let (dx, dy) = (ht.0 - he.0, ht.1 - he.1);
-                    let d = dx.hypot(dy);
-                    if he.2 >= 0.0 && ht.2 >= 0.0 && g > 0.0 && d > 1e-3 {
-                        let step = (SPEED_UNIT * dt).min(g);
-                        self.shift_units(i, i + 1, dx / d * step, dy / d * step, false);
-                    }
-                }
-                continue;
-            }
-            let u = &mut self.units[i];
-            if !u.has_goal { u.attack_cmd = false; continue; }   // 도착했고 교전할 적도 없으면 공격 명령 종료 (자동 전투로 복귀)
-            let (dx, dy) = (u.gx - u.dx, u.gy - u.dy);
-            let d = dx.hypot(dy);
-            if d < 0.5 { u.has_goal = false; continue; }
-            let step = d.min(MARCH_SPEED * dt);
-            if d > u.gprev - 0.2 * step { u.gstuck += dt } else { u.gstuck = 0.0 }
-            u.gprev = d;
-            if u.gstuck > 1.0 { u.has_goal = false; continue; }
-            let m = step / d;
-            self.shift_units(i, i + 1, dx * m, dy * m, false);
-        }
     }
 
     /// 화면 좌표에서 선택 가능한 부대. 없으면 None
@@ -549,7 +510,7 @@ impl World {
         }
         for g in &g1 {
             let p = g2[g.a / G2];
-            if g.r < 0.0 || p.r < 0.0 { continue; }
+            if g.r < 0.0 || p.r < 0.0 || self.g1_detached.get(g.a / G1).copied().unwrap_or(false) { continue; }
             let (dx, dy) = (p.x - g.x, p.y - g.y);
             let d = dx.hypot(dy);
             if d > G1_LEASH {
@@ -605,6 +566,7 @@ impl World {
     }
 
     fn wander(&mut self, dt: f32) {
+        for d in &mut self.g1_detached { *d = false; }   // 자유 이동에 들어가면 천부장 그룹도 다시 만부장 휘하로 합류
         let mut g2 = self.build_groups(2);
         for k in 0..g2.len() {
             if self.st2.len() <= k { self.st2.push(St2::default()); }
@@ -718,7 +680,7 @@ impl World {
     pub fn update(&mut self, dt: f32) {
         let dt = dt * self.time_scale;
         if self.roam { self.wander(dt); } else {
-            self.march(dt);
+            self.update_commands(dt);
             if self.auto_approach { self.approach(dt); }
         }
         let k = (dt * 3.0).min(1.0);

@@ -102,6 +102,16 @@ impl Core {
         (f..f + crate::formation::UNIT_SIZE).filter(|&i| self.w.atk_done[i] > 0).count() as u32
     }
     // ----- 군단/그룹 단위 명령: 부대 a..b 를 한 무리로 (무리 중심이 (x, y) 로, 각 부대는 자기 위치를 유지한 채 같은 만큼 이동) -----
+    /// 위계별 동시 명령: level 0=부대 1=천부장 그룹 2=만부장 그룹(군단). 단위마다 따로, 서로 다른 위치로 동시에 걸 수 있다.
+    /// 부대의 이동은 자기·천부장·만부장 명령 방향의 가중 평균 (가중치는 set_intent_weights)
+    pub fn order_move_node(&mut self, level: usize, idx: usize, x: f32, y: f32) { self.w.order_move_node(level, idx, x, y); }
+    pub fn attack_move_node(&mut self, level: usize, idx: usize, x: f32, y: f32) { self.w.attack_move_node(level, idx, x, y); }
+    pub fn clear_order(&mut self, level: usize, idx: usize) { self.w.clear_order(level, idx); }
+    pub fn clear_all_orders(&mut self) { self.w.clear_all_orders(); }
+    /// 명령 가중치 [백부장, 천부장, 만부장]
+    pub fn set_intent_weights(&mut self, w0: f32, w1: f32, w2: f32) { self.w.intent_w = [w0, w1, w2]; }
+    /// 명령 중인 단위: [level, 중심x, 중심y, 목적지x, 목적지y, 공격(1/0)] 반복
+    pub fn order_lines(&self) -> Vec<f32> { self.w.order_lines() }
     pub fn order_move_group(&mut self, a: usize, b: usize, x: f32, y: f32) { self.w.order_move_group(a, b, x, y); }
     pub fn attack_move_group(&mut self, a: usize, b: usize, x: f32, y: f32) { self.w.attack_move_group(a, b, x, y); }
     /// 그룹 외곽 원 [x, y, r] (level 1=천부장 그룹, 2=군단). 없으면 빈 배열

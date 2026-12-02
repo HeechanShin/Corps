@@ -130,10 +130,27 @@ export class Core {
         wasm.core_attack_move(this.__wbg_ptr, ui, x, y);
     }
     /**
+     * @param {number} level
+     * @param {number} idx
+     */
+    clear_order(level, idx) {
+        wasm.core_clear_order(this.__wbg_ptr, level, idx);
+    }
+    /**
      * @param {number} dt
      */
     follow_step(dt) {
         wasm.core_follow_step(this.__wbg_ptr, dt);
+    }
+    /**
+     * 명령 중인 단위: [level, 중심x, 중심y, 목적지x, 목적지y, 공격(1/0)] 반복
+     * @returns {Float32Array}
+     */
+    order_lines() {
+        const ret = wasm.core_order_lines(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * @param {number} ui
@@ -324,6 +341,17 @@ export class Core {
         return ret >>> 0;
     }
     /**
+     * 위계별 동시 명령: level 0=부대 1=천부장 그룹 2=만부장 그룹(군단). 단위마다 따로, 서로 다른 위치로 동시에 걸 수 있다.
+     * 부대의 이동은 자기·천부장·만부장 명령 방향의 가중 평균 (가중치는 set_intent_weights)
+     * @param {number} level
+     * @param {number} idx
+     * @param {number} x
+     * @param {number} y
+     */
+    order_move_node(level, idx, x, y) {
+        wasm.core_order_move_node(this.__wbg_ptr, level, idx, x, y);
+    }
+    /**
      * 접근 시 걷는 대신 달려감 (기본 꺼짐)
      * @param {boolean} v
      */
@@ -337,6 +365,18 @@ export class Core {
     unit_attack_cmd(ui) {
         const ret = wasm.core_unit_attack_cmd(this.__wbg_ptr, ui);
         return ret !== 0;
+    }
+    /**
+     * @param {number} level
+     * @param {number} idx
+     * @param {number} x
+     * @param {number} y
+     */
+    attack_move_node(level, idx, x, y) {
+        wasm.core_attack_move_node(this.__wbg_ptr, level, idx, x, y);
+    }
+    clear_all_orders() {
+        wasm.core_clear_all_orders(this.__wbg_ptr);
     }
     /**
      * @returns {boolean}
@@ -435,6 +475,15 @@ export class Core {
     soldier_noise_amp() {
         const ret = wasm.core_soldier_noise_amp(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * 명령 가중치 [백부장, 천부장, 만부장]
+     * @param {number} w0
+     * @param {number} w1
+     * @param {number} w2
+     */
+    set_intent_weights(w0, w1, w2) {
+        wasm.core_set_intent_weights(this.__wbg_ptr, w0, w1, w2);
     }
     /**
      * 타겟 해제 범위 배수 (≤0 이면 유지 안 함), 갈아타기 여유 (범위 대비 비율)

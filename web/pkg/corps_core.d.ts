@@ -15,7 +15,12 @@ export class Core {
    * 공격 명령: 목적지로 이동하다 적을 만나면 교전(병사 전원 동원), 적이 없어지면 다시 이동
    */
   attack_move(ui: number, x: number, y: number): void;
+  clear_order(level: number, idx: number): void;
   follow_step(dt: number): void;
+  /**
+   * 명령 중인 단위: [level, 중심x, 중심y, 목적지x, 목적지y, 공격(1/0)] 반복
+   */
+  order_lines(): Float32Array;
   set_faction(ui: number, f: number): void;
   /**
    * 부대 a..b 를 즉시 (dx, dy) 만큼 옮긴다 (병사 위치 포함). 시나리오 배치용
@@ -70,10 +75,17 @@ export class Core {
   formation_slots(k: number): Float32Array;
   noise_table_ptr(): number;
   /**
+   * 위계별 동시 명령: level 0=부대 1=천부장 그룹 2=만부장 그룹(군단). 단위마다 따로, 서로 다른 위치로 동시에 걸 수 있다.
+   * 부대의 이동은 자기·천부장·만부장 명령 방향의 가중 평균 (가중치는 set_intent_weights)
+   */
+  order_move_node(level: number, idx: number, x: number, y: number): void;
+  /**
    * 접근 시 걷는 대신 달려감 (기본 꺼짐)
    */
   set_soldier_run(v: boolean): void;
   unit_attack_cmd(ui: number): boolean;
+  attack_move_node(level: number, idx: number, x: number, y: number): void;
+  clear_all_orders(): void;
   color_by_faction(): boolean;
   formation_radius(k: number): number;
   order_move_group(a: number, b: number, x: number, y: number): void;
@@ -93,6 +105,10 @@ export class Core {
    * 병사 속도 노이즈 진폭 (SOLDIER_NOISE × noise)
    */
   soldier_noise_amp(): number;
+  /**
+   * 명령 가중치 [백부장, 천부장, 만부장]
+   */
+  set_intent_weights(w0: number, w1: number, w2: number): void;
   /**
    * 타겟 해제 범위 배수 (≤0 이면 유지 안 함), 갈아타기 여유 (범위 대비 비율)
    */
@@ -200,11 +216,14 @@ export interface InitOutput {
   readonly core_attack: (a: number) => number;
   readonly core_attack_move: (a: number, b: number, c: number, d: number) => void;
   readonly core_attack_move_group: (a: number, b: number, c: number, d: number, e: number) => void;
+  readonly core_attack_move_node: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_attack_participants: (a: number, b: number) => number;
   readonly core_attacks_total: (a: number) => number;
   readonly core_auto_approach: (a: number) => number;
   readonly core_blobs: (a: number, b: number, c: number) => [number, number];
   readonly core_bounds: (a: number) => [number, number];
+  readonly core_clear_all_orders: (a: number) => void;
+  readonly core_clear_order: (a: number, b: number, c: number) => void;
   readonly core_cohesion: (a: number) => number;
   readonly core_color_by_faction: (a: number) => number;
   readonly core_contacts: (a: number) => bigint;
@@ -222,8 +241,10 @@ export interface InitOutput {
   readonly core_new: (a: number) => number;
   readonly core_noise: (a: number) => number;
   readonly core_noise_table_ptr: (a: number) => number;
+  readonly core_order_lines: (a: number) => [number, number];
   readonly core_order_move: (a: number, b: number, c: number, d: number) => void;
   readonly core_order_move_group: (a: number, b: number, c: number, d: number, e: number) => void;
+  readonly core_order_move_node: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_palette: (a: number) => [number, number];
   readonly core_ph_ptr: (a: number) => number;
   readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
@@ -244,6 +265,7 @@ export interface InitOutput {
   readonly core_set_default_stats: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_enemy_commander_collision: (a: number, b: number) => void;
   readonly core_set_faction: (a: number, b: number, c: number) => void;
+  readonly core_set_intent_weights: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_noise: (a: number, b: number) => void;
   readonly core_set_range: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_roam: (a: number, b: number) => void;
