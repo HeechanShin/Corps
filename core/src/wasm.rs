@@ -26,6 +26,8 @@ impl Core {
     pub fn roam(&self) -> bool { self.w.roam }
     pub fn set_cohesion(&mut self, v: bool) { self.w.cohesion = v; }
     pub fn cohesion(&self) -> bool { self.w.cohesion }
+    pub fn set_noise(&mut self, v: f32) { self.w.noise = v; }
+    pub fn noise(&self) -> f32 { self.w.noise }
     pub fn set_time_scale(&mut self, v: f32) { self.w.time_scale = v; }
 
     pub fn pick_unit(&self, wx: f32, wy: f32, zoom: f32) -> i32 {

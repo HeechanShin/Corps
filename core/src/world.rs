@@ -19,6 +19,11 @@ const OFS_UNIT: f32 = 120.0;
 const UNIT_LEASH: f32 = 160.0;
 const G1_LEASH: f32 = 450.0;
 const COH_K: f32 = 0.02;
+// 속도 노이즈: 대형이 칼같이 맞춰 움직이지 않도록 지휘관/병사 속도를 조금씩 흔든다.
+// World::noise 로 전체 세기를 조절(0 = 끔, 1 = 기본)
+const CMD_NOISE: f32 = 0.40;     // 지휘관 속도 배율 변동 ±40% (2~6초마다 새 목표, 부드럽게 보간)
+const SOLDIER_NOISE: f32 = 0.50; // 병사별 슬롯 추종 속도 변동 (병사마다 고유 주기로 출렁임)
+const TABLE_N: usize = 1024;
 
 /// 충돌 레벨 설정.
 /// 백부장: 고정 반지름, 겹침 허용 (rough)
@@ -51,6 +56,7 @@ pub struct Unit {
     pub form: usize,
     // 자유 이동용 상태
     has_wo: bool,
+    sm: f32, stm: f32, snt: f32, // 속도 노이즈 상태
     wo: [f32; 2],
     wt: f32,
     rt: f32,
@@ -67,10 +73,22 @@ pub struct Group {
     pub r: f32,
 }
 
-#[derive(Clone, Copy, Default)]
-struct St2 { wx: f32, wy: f32, t: f32 }
-#[derive(Clone, Copy, Default)]
-struct St1 { ox: f32, oy: f32, t: f32 }
+#[derive(Clone, Copy)]
+struct St2 { wx: f32, wy: f32, t: f32, m: f32, tm: f32, nt: f32 }
+#[derive(Clone, Copy)]
+struct St1 { ox: f32, oy: f32, t: f32, m: f32, tm: f32, nt: f32 }
+impl Default for St2 { fn default() -> Self { St2 { wx: 0.0, wy: 0.0, t: 0.0, m: 1.0, tm: 1.0, nt: 0.0 } } }
+impl Default for St1 { fn default() -> Self { St1 { ox: 0.0, oy: 0.0, t: 0.0, m: 1.0, tm: 1.0, nt: 0.0 } } }
+
+/// 속도 배율 m이 2~6초마다 새 목표 tm(1±CMD_NOISE×noise)을 향해 부드럽게 변함
+fn noise_step(rng: &mut Rng, noise: f32, m: &mut f32, tm: &mut f32, nt: &mut f32, dt: f32) {
+    *nt -= dt;
+    if *nt <= 0.0 {
+        *tm = 1.0 + rng.range(-1.0, 1.0) * CMD_NOISE * noise;
+        *nt = rng.range(2.0, 6.0);
+    }
+    *m += (*tm - *m) * dt.min(1.0);
+}
 
 pub struct World {
     // 병사 한 명당 데이터 (SoA). 30만 명 전부 개별 보관.
@@ -79,12 +97,16 @@ pub struct World {
     pub tx: Vec<f32>,
     pub ty: Vec<f32>,
     pub sph: Vec<f32>,
+    pub ph: Vec<f32>, // 병사별 노이즈 위상 [0,1)
     pub units: Vec<Unit>,
     pub forms: Vec<Formation>,
     rng: Rng,
     pub roam: bool,
     pub cohesion: bool,
     pub time_scale: f32,
+    pub noise: f32,
+    time: f32,
+    table: Vec<f32>,
     st2: Vec<St2>,
     st1: Vec<St1>,
 }
@@ -115,12 +137,16 @@ impl World {
             tx: Vec::with_capacity(CAP_SOLDIERS),
             ty: Vec::with_capacity(CAP_SOLDIERS),
             sph: Vec::with_capacity(CAP_SOLDIERS),
+            ph: Vec::with_capacity(CAP_SOLDIERS),
             units: Vec::new(),
             forms: formations(),
             rng: Rng::new(seed),
             roam: true,
             cohesion: true,
             time_scale: 1.0,
+            noise: 1.0,
+            time: 0.0,
+            table: (0..TABLE_N).map(|i| (i as f32 / TABLE_N as f32 * TAU).sin()).collect(),
             st2: Vec::new(),
             st1: Vec::new(),
         }
@@ -129,7 +155,7 @@ impl World {
     pub fn soldier_count(&self) -> usize { self.sx.len() }
 
     pub fn reset(&mut self) {
-        self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear();
+        self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear(); self.ph.clear();
         self.units.clear(); self.st1.clear(); self.st2.clear();
     }
 
@@ -141,10 +167,12 @@ impl World {
             self.tx.push(cx + s[0]); self.ty.push(cy + s[1]);
             let p = 0.85 + self.rng.f32() * 0.3;
             self.sph.push(p);
+            let ph = self.rng.f32();
+            self.ph.push(ph);
         }
         self.units.push(Unit {
             first, cx, cy, dx: cx, dy: cy, face: 0.0, form,
-            has_wo: false, wo: [0.0; 2], wt: 0.0, rt: 0.0, lx: cx, ly: cy,
+            has_wo: false, sm: 1.0, stm: 1.0, snt: 0.0, wo: [0.0; 2], wt: 0.0, rt: 0.0, lx: cx, ly: cy,
         });
         self.units.len() - 1
     }
@@ -366,8 +394,10 @@ impl World {
                 s.wy = self.rng.range(ARENA[1], ARENA[3]);
                 s.t = self.rng.range(40.0, 90.0);
             }
+            let nz = self.noise;
+            noise_step(&mut self.rng, nz, &mut s.m, &mut s.tm, &mut s.nt, dt);
             self.st2[k] = s;
-            let (vx, vy) = step_vec(g.x, g.y, s.wx, s.wy, SPEED_G2 * dt);
+            let (vx, vy) = step_vec(g.x, g.y, s.wx, s.wy, SPEED_G2 * s.m * dt);
             self.shift_units(g.a, g.b, vx, vy, false);
             g2[k].x += vx; g2[k].y += vy;
         }
@@ -383,8 +413,10 @@ impl World {
                 s.ox = o[0]; s.oy = o[1];
                 s.t = self.rng.range(8.0, 20.0);
             }
+            let nz = self.noise;
+            noise_step(&mut self.rng, nz, &mut s.m, &mut s.tm, &mut s.nt, dt);
             self.st1[k] = s;
-            let (vx, vy) = step_vec(g.x, g.y, p.x + s.ox, p.y + s.oy, SPEED_G1 * dt);
+            let (vx, vy) = step_vec(g.x, g.y, p.x + s.ox, p.y + s.oy, SPEED_G1 * s.m * dt);
             self.shift_units(g.a, g.b, vx, vy, false);
             g1[k].x += vx; g1[k].y += vy;
         }
@@ -403,8 +435,11 @@ impl World {
                     let u = &mut self.units[i];
                     u.wo = wo; u.wt = wt;
                 }
-                let (cx, cy, wo) = { let u = &self.units[i]; (u.cx, u.cy, u.wo) };
-                let (vx, vy) = step_vec(cx, cy, g.x + wo[0], g.y + wo[1], SPEED_UNIT * dt);
+                let nz = self.noise;
+                let (cx, cy, wo, mut m, mut tm, mut nt) = { let u = &self.units[i]; (u.cx, u.cy, u.wo, u.sm, u.stm, u.snt) };
+                noise_step(&mut self.rng, nz, &mut m, &mut tm, &mut nt, dt);
+                { let u = &mut self.units[i]; u.sm = m; u.stm = tm; u.snt = nt; }
+                let (vx, vy) = step_vec(cx, cy, g.x + wo[0], g.y + wo[1], SPEED_UNIT * m * dt);
                 self.shift_units(i, i + 1, vx, vy, false);
                 self.units[i].rt -= dt;
                 if self.units[i].rt <= 0.0 {
@@ -434,15 +469,21 @@ impl World {
             u.cy += (u.dy - u.cy) * k;
         }
         self.collide(dt);
+        self.time += dt;
         let step = 60.0 * dt;
         let n = self.sx.len();
-        let (sx, sy, tx, ty, sph) = (&mut self.sx[..n], &mut self.sy[..n], &self.tx[..n], &self.ty[..n], &self.sph[..n]);
+        let (time, amp) = (self.time, SOLDIER_NOISE * self.noise);
+        let table = &self.table[..];
+        let (sx, sy, tx, ty, sph, ph) = (&mut self.sx[..n], &mut self.sy[..n], &self.tx[..n], &self.ty[..n], &self.sph[..n], &self.ph[..n]);
         for i in 0..n {
             let (ddx, ddy) = (tx[i] - sx[i], ty[i] - sy[i]);
             let d2 = ddx * ddx + ddy * ddy;
             if d2 < 0.0004 { continue; }
             let d = d2.sqrt();
-            let v = d.min(step * sph[i] * 1.4 + d * 0.04);
+            // 병사마다 고유한 주기(0.25~1.75회/초)와 위상으로 추종 속도가 출렁임 → 이동 중 대형이 느슨하게 흐트러짐
+            let w = 0.25 + 5.0 * (sph[i] - 0.85);
+            let m = 1.0 + amp * table[(((time * w + ph[i]) * TABLE_N as f32) as usize) & (TABLE_N - 1)];
+            let v = d.min(step * sph[i] * 0.6 * m + d * (2.4 * dt * m).min(1.0));
             sx[i] += ddx / d * v;
             sy[i] += ddy / d * v;
         }
@@ -546,6 +587,34 @@ mod tests {
         // 만부장 중심은 천부장 중심들의 평균이므로, 자체 이동(25px/s)에 하위 오프셋 변동(최대 OFS_G1)이 더해질 수 있음
         assert!(d2 > 100.0 && d2 <= SPEED_G2 * 10.0 + OFS_G1 + 1.0, "만부장 10초 이동 {d2}");
         assert!(d1 > 0.0 && d1 <= (SPEED_G2 + SPEED_G1) * 10.0 + OFS_UNIT + 1.0, "천부장 이동 {d1}");
+    }
+
+    /// 부대가 일정 속도(80px/s)로 이동하는 동안 병사들이 슬롯에서 떨어진 거리의 퍼짐(표준편차).
+    /// 자유 이동과 같이 목표(슬롯)가 조금씩 이동하는 상황을 재현한다.
+    fn lag_spread(noise: f32) -> f32 {
+        let mut w = world(1);
+        w.roam = false; w.noise = noise;
+        for _ in 0..240 {
+            w.shift_units(0, 1, 80.0 / 60.0, 0.0, false);
+            w.update(1.0 / 60.0);
+        }
+        let lag: Vec<f32> = (0..100).map(|i| (w.tx[i] - w.sx[i]).hypot(w.ty[i] - w.sy[i])).collect();
+        let m = lag.iter().sum::<f32>() / 100.0;
+        (lag.iter().map(|l| (l - m).powi(2)).sum::<f32>() / 100.0).sqrt()
+    }
+
+    #[test]
+    fn noise_loosens_formation_while_moving_and_it_settles_at_rest() {
+        let (off, on) = (lag_spread(0.0), lag_spread(1.0));
+        assert!(on > off * 1.3 && on > 1.0, "노이즈로 대형이 흐트러져야 함: off {off} on {on}");
+        // 멈추면 모두 슬롯에 정착
+        let mut w = world(1);
+        w.roam = false;
+        let (x, y) = (w.units[0].dx + 300.0, w.units[0].dy);
+        w.order_move(0, x, y);
+        for _ in 0..1800 { w.update(1.0 / 60.0); }
+        let worst = (0..100).map(|i| (w.tx[i] - w.sx[i]).hypot(w.ty[i] - w.sy[i])).fold(0.0, f32::max);
+        assert!(worst < 0.5, "정지 후 슬롯 정착 실패: {worst}");
     }
 
     #[test]

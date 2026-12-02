@@ -35,7 +35,7 @@
   <button class="btn" id="reset">초기화</button>
 </div>
 <div id="menu"><h3>진형 선택</h3><div class="grid" id="grid"></div></div>
-<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 스페이스: 자유 이동 on/off · 휠: 확대/축소 · G: 충돌 범위 (청록=백부장 / 녹색=천부장 / 적색=만부장) · C: 응집력</div>
+<div id="help">부대(100명) 클릭 → 진형 선택 · 부대 선택 후 빈 땅 클릭 → 이동 · 드래그: 화면 이동 · 스페이스: 자유 이동 on/off · 휠: 확대/축소 · G: 충돌 범위 (청록=백부장 / 녹색=천부장 / 적색=만부장) · C: 응집력 · N: 속도 노이즈</div>
 <div id="err"></div>
 <script type="module">
 import init, {Core} from './pkg/corps_core.js';
@@ -198,6 +198,7 @@ document.getElementById('reset').onclick = () => { core.reset(); selected = -1; 
 addEventListener('keydown', e => {
   if (e.key === ' ') { e.preventDefault(); roamBtn.click(); }
   if (e.key === 'c' || e.key === 'C') core.set_cohesion(!core.cohesion());
+  if (e.key === 'n' || e.key === 'N') core.set_noise(core.noise() > 0 ? 0 : 1);
   if (e.key === 'g' || e.key === 'G') showDebug = !showDebug;
   if (e.key === 'Escape') { selected = -1; hideMenu(); }
 });
@@ -213,7 +214,7 @@ function frame(t) {
   if ((hudT += dt) > 0.25) {
     hudT = 0;
     hud.innerHTML = `병력 <b>${core.soldier_count().toLocaleString()}</b>명 · ${core.unit_count().toLocaleString()}부대<br>FPS ${fps.toFixed(0)} · 배율 ${zoom.toFixed(2)}x · ${LOD_NAMES[lod()]}<br>` +
-      `계산(Rust) ${simMs.toFixed(1)}ms · 그리기(JS) ${drawMs.toFixed(1)}ms<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C)` +
+      `계산(Rust) ${simMs.toFixed(1)}ms · 그리기(JS) ${drawMs.toFixed(1)}ms<br>응집력 ${core.cohesion() ? 'ON' : 'OFF'} (C) · 속도 노이즈 ${core.noise() > 0 ? 'ON' : 'OFF'} (N)` +
       (selected >= 0 ? `<br>선택: ${selected + 1}번 부대 (${FORM_NAMES[core.unit_info(selected)[4]]})` : '');
   }
   requestAnimationFrame(frame);

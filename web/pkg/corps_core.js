@@ -154,6 +154,13 @@ export class Core {
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
     }
+    /**
+     * @returns {number}
+     */
+    noise() {
+        const ret = wasm.core_noise(this.__wbg_ptr);
+        return ret;
+    }
     reset() {
         wasm.core_reset(this.__wbg_ptr);
     }
@@ -215,6 +222,12 @@ export class Core {
     pick_unit(wx, wy, zoom) {
         const ret = wasm.core_pick_unit(this.__wbg_ptr, wx, wy, zoom);
         return ret;
+    }
+    /**
+     * @param {number} v
+     */
+    set_noise(v) {
+        wasm.core_set_noise(this.__wbg_ptr, v);
     }
     /**
      * [cx, cy, dx, dy, form, face]

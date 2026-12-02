@@ -21,6 +21,7 @@ export class Core {
    * LOD 덩어리 (level 1=부대, 2=천부장 그룹): 6개씩 [x,y,r,부대수,색,선택]
    */
   blobs(level: number, selected: number): Float32Array;
+  noise(): number;
   reset(): void;
   spawn(count: number): void;
   /**
@@ -33,6 +34,7 @@ export class Core {
   cohesion(): boolean;
   set_roam(v: boolean): void;
   pick_unit(wx: number, wy: number, zoom: number): number;
+  set_noise(v: number): void;
   /**
    * [cx, cy, dx, dy, form, face]
    */
@@ -54,11 +56,13 @@ export interface InitOutput {
   readonly core_formation_radius: (a: number, b: number) => number;
   readonly core_formation_slots: (a: number, b: number) => [number, number];
   readonly core_new: (a: number) => number;
+  readonly core_noise: (a: number) => number;
   readonly core_order_move: (a: number, b: number, c: number, d: number) => void;
   readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
   readonly core_set_cohesion: (a: number, b: number) => void;
+  readonly core_set_noise: (a: number, b: number) => void;
   readonly core_set_roam: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
   readonly core_soldier_count: (a: number) => number;
