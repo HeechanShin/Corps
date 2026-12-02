@@ -143,6 +143,7 @@ pub struct World {
     /// 군단별 작전 상태 (작전 없음이면 기존대로 직접 명령만)
     pub tac: Vec<crate::tactics::TacState>,
     pub(crate) tac_clock: f32,
+    pub(crate) attack_buf: Vec<(u32, u32)>,
     pub(crate) yielded: Vec<bool>,
     pub forms: Vec<Formation>,
     rng: Rng,
@@ -263,6 +264,7 @@ impl World {
             local_avoid: true,
             tac: Vec::new(),
             tac_clock: 0.0,
+            attack_buf: Vec::new(),
             yielded: Vec::new(),
             forms: formations(),
             rng: Rng::new(seed),

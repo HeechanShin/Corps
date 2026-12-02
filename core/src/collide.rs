@@ -25,11 +25,14 @@ pub struct SoldierCollider {
     pub contacts: u64,       // 겹친 적군 병사 쌍
     pub unit_pairs: u64,     // 병사 검사까지 내려간 부대 쌍
     pub pairs_checked: u64,  // 병사 단위로 비교한 횟수(렌즈 필터 포함)
+    // 밀어내기 변위 누적 버퍼: 모든 접촉을 프레임 시작 위치로 계산해 모은 뒤 한꺼번에 적용 (처리 순서에 따른 유불리 없음)
+    pdx: Vec<f32>,
+    pdy: Vec<f32>,
 }
 
 impl Default for SoldierCollider {
     fn default() -> Self {
-        SoldierCollider { stiffness: 0.8, h: Default::default(), fac: Default::default(), stack: Vec::new(), pairs: Vec::new(), contacts: 0, unit_pairs: 0, pairs_checked: 0 }
+        SoldierCollider { stiffness: 0.8, h: Default::default(), fac: Default::default(), stack: Vec::new(), pairs: Vec::new(), contacts: 0, unit_pairs: 0, pairs_checked: 0, pdx: Vec::new(), pdy: Vec::new() }
     }
 }
 
@@ -104,8 +107,20 @@ impl SoldierCollider {
         let mut pairs = std::mem::take(&mut self.pairs);
         pairs.clear();
         self.enemy_pairs(0.0, &mut pairs);
+        let n = w.sx.len();
+        if apply { self.pdx.clear(); self.pdx.resize(n, 0.0); self.pdy.clear(); self.pdy.resize(n, 0.0); }
         for &(a, b) in &pairs { self.leaf(w, a as usize, b as usize, apply); }
         self.pairs = pairs;
+        if apply {   // 모인 변위를 한꺼번에 적용 (한 병사에게 여러 접촉이 몰려도 한 번에 밀리는 거리는 제한)
+            let cap = 2.0 * SOLDIER_R;
+            for i in 0..n {
+                let (dx, dy) = (self.pdx[i], self.pdy[i]);
+                if dx == 0.0 && dy == 0.0 { continue; }
+                let m = dx.hypot(dy);
+                let k = if m > cap { cap / m } else { 1.0 };
+                w.sx[i] += dx * k; w.sy[i] += dy * k;
+            }
+        }
         self.contacts
     }
 
@@ -135,8 +150,8 @@ impl SoldierCollider {
                 let d = d2.sqrt();
                 let (ux, uy) = if d > 1e-4 { (dx / d, dy / d) } else { (1.0, 0.0) };
                 let push = (dmax - d) * 0.5 * self.stiffness;
-                w.sx[a] -= ux * push; w.sy[a] -= uy * push;
-                w.sx[b] += ux * push; w.sy[b] += uy * push;
+                self.pdx[a] -= ux * push; self.pdy[a] -= uy * push;
+                self.pdx[b] += ux * push; self.pdy[b] += uy * push;
             }
         }
     }

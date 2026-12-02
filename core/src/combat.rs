@@ -21,10 +21,16 @@ pub const STICK_LEN: f32 = 2.0;
 pub const STICK_START: f32 = 0.5;
 
 impl World {
-    /// 타겟이 접촉 거리 안에 있고 쿨다운이 끝난 병사가 공격한다 (공격자·피격자 모두 떨림 시작)
+    /// 공격 처리는 두 단계로 나눈다 (병사 번호 순서에 따른 유불리가 생기지 않도록):
+    ///  1단계 — 모으기: 프레임 **시작 시점** 상태(생존·위치·타겟)만 보고, 쿨다운이 끝나고 접촉 거리 안인 병사들의 공격 동작을 전부 모은다.
+    ///  2단계 — 적용: 모인 동작을 한꺼번에 적용한다 (피해, 사망, 떨림). 같은 프레임에 죽는 병사도 그 프레임의 공격은 마저 한다.
+    /// (한 번에 처리하면 번호가 앞선 병사가 먼저 쳐서 맞은 쪽이 반격하기 전에 죽는다 → 번호가 앞선 진영이 유리했다)
     pub fn update_attacks(&mut self, dt: f32) {
         let n = self.soldier_count();
         if self.targets.soldier.len() != n || self.atk_cd.len() != n { return; }
+        let mut acts: Vec<(u32, u32)> = std::mem::take(&mut self.attack_buf);
+        acts.clear();
+        // 1단계: 모으기 (읽기 전용: 쿨다운과 공격 모션 시작만 기록)
         for a in 0..n {
             self.atk_cd[a] = (self.atk_cd[a] - dt).max(-1.0);
             if self.atk_cd[a] > 0.0 { continue; }
@@ -36,9 +42,16 @@ impl World {
             let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
             let d = dx.hypot(dy);
             if d < 1e-4 || d - 2.0 * SOLDIER_R > self.attack_range { continue; }
-            let (ux, uy) = (dx / d, dy / d);
             self.atk_cd[a] = self.atk_int[a];                          // 공격속도: 공격 간격(초). 병사별 값 (업그레이드로 변경 가능)
-            self.swg_t[a] = 0.0; self.swg_a[a] = uy.atan2(ux);                                      // 공격: 막대가 타겟 쪽으로 휘둘러짐
+            self.swg_t[a] = 0.0; self.swg_a[a] = dy.atan2(dx);                                      // 공격: 막대가 타겟 쪽으로 휘둘러짐
+            acts.push((a as u32, b as u32));
+        }
+        // 2단계: 적용
+        for &(a, b) in &acts {
+            let (a, b) = (a as usize, b as usize);
+            let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
+            let d = dx.hypot(dy).max(1e-4);
+            let (ux, uy) = (dx / d, dy / d);
             self.shk_t[b] = 0.0; self.shk_x[b] = ux * AMP_HIT; self.shk_y[b] = uy * AMP_HIT;        // 피격: 맞은 반대(공격자에서 멀어지는) 방향으로 떨림
             self.stat_attacks += 1;
             // 피해: 공격자의 공격력만큼 체력이 줄어든다 (0 아래로는 내려가지 않음)
@@ -55,6 +68,7 @@ impl World {
                 self.targets.soldier[b] = -1;
             }
         }
+        self.attack_buf = acts;
     }
 
     /// 전 병사의 능력치를 통일하고, 앞으로 생길 병사의 기본값도 바꾼다. 체력은 가득 채운다.
@@ -327,6 +341,7 @@ mod tests {
         w.set_faction(0, 0); w.set_faction(1, 1);
         w.shift_units(0, 1, 25.0, 0.0, true);
         w.set_default_range(0, 20.0);
+        w.set_unit_stats(1, 6.0, 1.0, 0.6);   // B 는 체력이 낮다: 동시 처리(공정) 전투에서도 A 가 확실히 이기도록 (이전엔 번호 순서 유리함이 승패를 가렸음)
         w
     }
     fn participants(w: &World, unit: usize) -> usize { (unit * 100..unit * 100 + 100).filter(|&i| w.atk_done[i] > 0).count() }

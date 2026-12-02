@@ -3,7 +3,12 @@
 //! 판단은 0.5초마다. 단계 전환 때만 명령을 새로 내고(대형 재배치), 같은 단계에서는 목적지만 갱신한다.
 //!
 //! 작전: 돌진 / 방어 후 반격 / 측면 기동 / 양익 포위 / 유인 후 역습.  수칙: 천부장 그룹 전력이 기준 아래로 떨어지면 후퇴.
+use crate::formation::FORM_COUNT;
 use crate::world::{World, G1, G2};
+
+const FORM_LINE: usize = 0;   // 횡대
+const FORM_COLUMN: usize = 1; // 종대
+const FORM_SQUARE: usize = 2; // 방진
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Plan { None, Charge, Defend, Flank, Pincer, Feint }
@@ -30,6 +35,10 @@ pub struct TacState {
     pub t: f32,
     pub phase: u8,
     started: bool,
+    /// 전열 배치 단계: 0 시작 전 1 이동 중 2 완료. 작전은 배치가 끝난 뒤 시작한다
+    deploy: u8,
+    deploy_t0: f32,
+    play_t0: f32,   // 작전(배치 후) 시작 시각
     start: (f32, f32),     // 작전 시작 때 군단 중심
     axis: (f32, f32),      // 시작 때 적 방향 (단위 벡터)
     d0: f32,               // 시작 때 적 중심까지 거리
@@ -40,7 +49,7 @@ pub struct TacState {
 
 impl Default for TacState {
     fn default() -> Self {
-        TacState { plan: Plan::None, retreat_ratio: 0.0, t: 0.0, phase: 0, started: false, start: (0.0, 0.0), axis: (1.0, 0.0), d0: 0.0, role: [Role::Center; G2 / G1], stage: [0; G2 / G1], wp: [(0.0, 0.0); G2 / G1] }
+        TacState { plan: Plan::None, retreat_ratio: 0.0, t: 0.0, phase: 0, started: false, deploy: 0, deploy_t0: 0.0, play_t0: 0.0, start: (0.0, 0.0), axis: (1.0, 0.0), d0: 0.0, role: [Role::Center; G2 / G1], stage: [0; G2 / G1], wp: [(0.0, 0.0); G2 / G1] }
     }
 }
 
@@ -103,6 +112,43 @@ impl World {
         }
     }
 
+    /// 천부장 그룹 k 의 모든 부대 진형을 바꾼다 (face = 바라보는 방향). 병사들이 새 슬롯으로 이동한다
+    fn set_form_node(&mut self, k: usize, form: usize, face: f32) {
+        let (a, b) = self.node_range(1, k);
+        for u in a..b { if self.unit_alive[u] > 0 { self.apply_formation(u, form.min(FORM_COUNT - 1), face); } }
+    }
+
+    /// 군단 m 의 전열 배치: 천부장 그룹 하나가 세로줄(부대 10개가 앞뒤로) 하나가 되고, 열 개가 가로로 나란히 서서 적을 향한 횡대 전열이 된다.
+    /// 부대마다 이동 명령(목적지=자기 자리)을 내고 진형을 횡대로 바꾼다. 군단 중심은 그대로.
+    fn deploy_line(&mut self, m: usize, oc: (f32, f32), u: (f32, f32)) {
+        let (a, b) = self.node_range(2, m);
+        let (px, py) = (-u.1, u.0);
+        let face = u.1.atan2(u.0);
+        let (sl, sd) = (130.0f32, 36.0f32);   // 열 간격(횡대 폭 110 + 여유), 앞뒤 부대 간격
+        let ng = ((b - a) + G1 - 1) / G1;
+        // 천부장 그룹은 현재 가로 위치(p 축) 순서대로 열을 배정하고, 그룹 안 부대는 현재 앞쪽(u 축)부터 앞줄을 배정한다
+        // (번호 순서로 배정하면 방향에 따라 부대들이 서로 가로질러 가야 해서 배치가 느리고 한쪽에 불리해진다)
+        let mut groups: Vec<(f32, usize)> = (0..ng).map(|k| {
+            let (ka, kb) = (a + k * G1, (a + (k + 1) * G1).min(b));
+            let live: Vec<usize> = (ka..kb).filter(|&u| self.unit_alive[u] > 0).collect();
+            let c = live.iter().map(|&u| self.units[u].dx * px + self.units[u].dy * py).sum::<f32>() / live.len().max(1) as f32;
+            (c, k)
+        }).collect();
+        groups.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (rank, &(_, k)) in groups.iter().enumerate() {
+            let (ka, kb) = (a + k * G1, (a + (k + 1) * G1).min(b));
+            let mut us: Vec<usize> = (ka..kb).filter(|&u| self.unit_alive[u] > 0).collect();
+            us.sort_by(|&x, &y| (self.units[y].dx * u.0 + self.units[y].dy * u.1).partial_cmp(&(self.units[x].dx * u.0 + self.units[x].dy * u.1)).unwrap_or(std::cmp::Ordering::Equal));
+            let lat = (rank as f32 - (ng as f32 - 1.0) / 2.0) * sl;
+            for (j, &ui) in us.iter().enumerate() {
+                let dep = ((G1 as f32 - 1.0) / 2.0 - j as f32) * sd;   // j=0 이 맨 앞
+                let (x, y) = (oc.0 + px * lat + u.0 * dep, oc.1 + py * lat + u.1 * dep);
+                self.order_move(ui, x, y);
+                self.apply_formation(ui, FORM_LINE, face);
+            }
+        }
+    }
+
     fn node_frac(&self, k: usize) -> f32 {
         let (a, b) = self.node_range(1, k);
         let tot = ((b - a) * crate::formation::UNIT_SIZE).max(1) as f32;
@@ -138,10 +184,19 @@ impl World {
         let gap = d - re - ro;
         let (ux, uy) = if d > 1.0 { ((ec.0 - oc.0) / d, (ec.1 - oc.1) / d) } else { (1.0, 0.0) };
         let (px, py) = (-uy, ux);
+        let fe = uy.atan2(ux);   // 적을 바라보는 방향
+        // 전열 배치: 작전보다 먼저 한다 (부대 하나하나가 자기 자리로 이동). 모두 도착하거나 20초가 지나면 작전 시작
+        if st.deploy == 0 { st.deploy = 1; st.deploy_t0 = st.t; self.deploy_line(m, oc, (ux, uy)); return; }
+        if st.deploy == 1 {
+            let arrived = (a..b).all(|u| self.unit_alive[u] == 0 || !self.orders[0][u].active);
+            if !arrived && st.t - st.deploy_t0 < 20.0 { return; }
+            for u in a..b { self.clear_order(0, u); }
+            st.deploy = 2; st.started = false;
+        }
         // 처음 판단: 시작 상태 기록과 역할 배정
         let gs: Vec<usize> = (a / G1..(b + G1 - 1) / G1).filter(|&k| self.node_frac(k) > 0.0).collect();
         if !st.started {
-            st.started = true; st.start = oc; st.axis = (ux, uy); st.d0 = d;
+            st.started = true; st.play_t0 = st.t; st.start = oc; st.axis = (ux, uy); st.d0 = d;
             let mut order: Vec<(f32, usize)> = gs.iter().map(|&k| { let (ka, kb) = self.node_range(1, k); let c = self.group_center(ka, kb).unwrap_or(oc); ((c.0 - oc.0) * px + (c.1 - oc.1) * py, k) }).collect();
             order.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
             let n = order.len();
@@ -154,7 +209,10 @@ impl World {
                 let mut by_front: Vec<(f32, usize)> = gs.iter().map(|&k| { let (ka, kb) = self.node_range(1, k); let c = self.group_center(ka, kb).unwrap_or(oc); ((c.0 - oc.0) * ux + (c.1 - oc.1) * uy, k) }).collect();
                 by_front.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
                 let res = (n as f32 * 0.3).round() as usize;
-                for (i, &(_, k)) in by_front.iter().enumerate() { st.role[k % (G2 / G1)] = if i < res { Role::Reserve } else { Role::Center }; }
+                for (i, &(_, k)) in by_front.iter().enumerate() {
+                    st.role[k % (G2 / G1)] = if i < res { Role::Reserve } else { Role::Center };
+                    if i < res { self.set_form_node(k, FORM_SQUARE, fe); }   // 예비대는 방진으로 모여 대기
+                }
             }
         }
         // 수칙: 전력이 기준 아래로 떨어진 천부장 그룹은 후퇴
@@ -164,6 +222,7 @@ impl World {
                 if st.stage[kk] != 3 && self.node_frac(k) < st.retreat_ratio {
                     st.stage[kk] = 3;
                     self.order_move_node(1, k, oc.0 - st.axis.0 * 900.0, oc.1 - st.axis.1 * 900.0);
+                    self.set_form_node(k, FORM_COLUMN, st.axis.1.atan2(st.axis.0) + std::f32::consts::PI);   // 후퇴는 종대로 빠르게 빠짐
                 }
             }
         }
@@ -184,6 +243,7 @@ impl World {
                     if st.phase == 1 && avg < 0.6 { st.phase = 2; }
                     for &k in &live {
                         if role(st, k) == Role::Reserve && st.phase < 2 { continue; }
+                        if st.stage[k % 10] != 2 && role(st, k) == Role::Reserve { self.set_form_node(k, FORM_LINE, fe); }   // 투입되면 횡대로 전개
                         st.stage[k % 10] = 2; self.go(k, true, ec.0, ec.1);
                     }
                 }
@@ -195,9 +255,9 @@ impl World {
                     let kk = k % 10;
                     let side = match role(st, k) { Role::Left => -1.0, Role::Right => 1.0, _ => 0.0 };
                     if side == 0.0 { continue; }
-                    if st.stage[kk] == 0 { st.stage[kk] = 1; let wp = sidepos(side, behind, lat); st.wp[kk] = wp; self.order_move_node(1, k, wp.0, wp.1); }
+                    if st.stage[kk] == 0 { st.stage[kk] = 1; let wp = sidepos(side, behind, lat); st.wp[kk] = wp; self.order_move_node(1, k, wp.0, wp.1); self.set_form_node(k, FORM_COLUMN, (wp.1 - oc.1).atan2(wp.0 - oc.0)); }   // 기동 중에는 종대
                     else if st.stage[kk] == 1 {
-                        if !self.orders[1][k].active { st.stage[kk] = 2; self.go(k, true, ec.0, ec.1); }   // 자리 잡음 → 측면에서 공격
+                        if !self.orders[1][k].active { st.stage[kk] = 2; self.set_form_node(k, FORM_LINE, fe); self.go(k, true, ec.0, ec.1); }   // 자리 잡음 → 횡대로 전개해 측면에서 공격
                     } else { self.go(k, true, ec.0, ec.1); }
                 }
                 wings_ready = live.iter().all(|&k| role(st, k) == Role::Center || st.stage[k % 10] == 2);
@@ -210,14 +270,14 @@ impl World {
                 let amb = |s: f32| (st.start.0 + st.axis.0 * st.d0 * 0.45 + px * s * (re + 170.0), st.start.1 + st.axis.1 * st.d0 * 0.45 + py * s * (re + 170.0));
                 if st.phase == 0 {
                     let near_amb = live.iter().any(|&k| matches!(role(st, k), Role::Left | Role::Right) && { let (ka, kb) = self.node_range(1, k); self.group_center(ka, kb).map_or(false, |c| (c.0 - ec.0).hypot(c.1 - ec.1) < re + 400.0) });
-                    if st.t > 14.0 || near_amb { st.phase = 1; }
+                    if st.t - st.play_t0 > 14.0 || near_amb { st.phase = 1; }
                 }
                 for &k in &live {
                     let kk = k % 10;
                     match (st.phase, role(st, k)) {
-                        (0, Role::Center) => { if st.stage[kk] == 0 { st.stage[kk] = 1; self.order_move_node(1, k, st.start.0 - st.axis.0 * 700.0, st.start.1 - st.axis.1 * 700.0); } }
-                        (0, r) => { let s = if r == Role::Left { -1.0 } else { 1.0 }; let (wx, wy) = amb(s); if st.stage[kk] == 0 { st.stage[kk] = 1; self.order_move_node(1, k, wx, wy); } }
-                        _ => { st.stage[kk] = 2; self.go(k, true, ec.0, ec.1); }
+                        (0, Role::Center) => { if st.stage[kk] == 0 { st.stage[kk] = 1; self.order_move_node(1, k, st.start.0 - st.axis.0 * 700.0, st.start.1 - st.axis.1 * 700.0); self.set_form_node(k, FORM_COLUMN, fe + std::f32::consts::PI); } }
+                        (0, r) => { let s = if r == Role::Left { -1.0 } else { 1.0 }; let (wx, wy) = amb(s); if st.stage[kk] == 0 { st.stage[kk] = 1; self.order_move_node(1, k, wx, wy); self.set_form_node(k, FORM_SQUARE, fe); } }   // 매복은 방진
+                        _ => { if st.stage[kk] != 2 { self.set_form_node(k, FORM_LINE, fe); } st.stage[kk] = 2; self.go(k, true, ec.0, ec.1); }   // 반격: 전원 횡대로 전개
                     }
                 }
             }
@@ -248,13 +308,29 @@ mod tests {
     }
 
     /// 방어끼리는 서로 기다리기만 한다. 돌진은 방어 쪽으로 가 교전한다
+    /// 전열 배치: 군단이 적을 향한 횡대 전열이 된다 (천부장 그룹 10개가 가로로 나란히, 부대 진형은 횡대)
+    #[test]
+    fn corps_deploys_into_a_battle_line_facing_the_enemy() {
+        let mut w = duel(Plan::Defend, Plan::Defend);
+        let spread = |w: &World| { let ys: Vec<f32> = (0..10).map(|k| { let (a, b) = w.node_range(1, k); w.group_center(a, b).unwrap().1 }).collect(); (ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min), ys) };
+        let before = spread(&w).0;
+        run(&mut w, 25.0);
+        let (after, ys) = spread(&w);
+        assert!(before < 900.0 && after > 1100.0, "정면 폭이 넓어짐: {before:.0} → {after:.0} ({ys:?})");
+        let (lines, squares) = ((0..100).filter(|&u| w.units[u].form == 0).count(), (0..100).filter(|&u| w.units[u].form == 2).count());
+        assert_eq!((lines, squares), (70, 30), "전열은 횡대, 예비대(30%)는 방진으로 대기");
+        let depth = |w: &World, k: usize| { let (a, b) = w.node_range(1, k); (a..b).map(|u| w.units[u].dx).fold(f32::MIN, f32::max) - (a..b).map(|u| w.units[u].dx).fold(f32::MAX, f32::min) };
+        assert!(depth(&w, 4) > 250.0 && depth(&w, 4) < 450.0, "한 천부장 그룹은 앞뒤로 줄지어 선 세로줄: 깊이 {:.0}", depth(&w, 4));
+        assert!((0..10).all(|k| !w.orders[1][k].active), "대기 중이므로 명령 없음");
+    }
+
     #[test]
     fn defend_waits_and_charge_engages() {
         let mut w = duel(Plan::Defend, Plan::Defend);
-        run(&mut w, 25.0);
+        run(&mut w, 45.0);
         assert_eq!(w.stat_deaths, 0, "둘 다 기다림");
         let mut w = duel(Plan::Charge, Plan::Defend);
-        run(&mut w, 25.0);
+        run(&mut w, 45.0);
         assert!(w.stat_deaths > 0, "돌진한 쪽이 방어 쪽에 닿아 교전");
     }
 
@@ -262,7 +338,8 @@ mod tests {
     #[test]
     fn flank_sends_the_wings_around_while_the_center_holds() {
         let mut w = duel(Plan::Flank, Plan::Defend);
-        run(&mut w, 3.0);
+        for _ in 0..(40 * 30) { w.update(1.0 / 30.0); if (0..10).any(|k| w.orders[1][k].active) { break; } }   // 전열 배치가 끝나고 작전이 시작될 때까지
+        run(&mut w, 1.0);
         let wings: Vec<usize> = (0..10).filter(|&k| w.orders[1][k].active).collect();
         assert_eq!(wings.len(), 4, "날개 2+2 그룹만 명령을 받음: {wings:?}");
         assert!(wings.iter().all(|&k| !w.orders[1][k].attack), "날개는 먼저 교전 없이 기동");
@@ -278,7 +355,7 @@ mod tests {
     fn a_group_below_the_retreat_ratio_withdraws() {
         let mut w = duel(Plan::Charge, Plan::Defend);
         w.set_retreat_ratio(0, 0.5);
-        run(&mut w, 2.0);
+        run(&mut w, 22.0);   // 전열 배치가 끝나고 돌진이 시작될 때까지
         for u in 0..10 { for s in 0..75 { w.hp[u * 100 + s] = 0.0; } w.unit_alive[u] = 25; w.pack_dirty[u] = true; }   // 천부장 그룹 0 의 전력을 25% 로
         let x0 = { let (a, b) = w.node_range(1, 0); w.group_center(a, b).unwrap().0 };
         run(&mut w, 6.0);
