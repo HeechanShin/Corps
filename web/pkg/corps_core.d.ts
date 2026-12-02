@@ -1,0 +1,96 @@
+/* tslint:disable */
+/* eslint-disable */
+export class Core {
+  free(): void;
+  order_move(ui: number, x: number, y: number): void;
+  unit_count(): number;
+  /**
+   * 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
+   */
+  debug_groups(li: number): Float32Array;
+  set_cohesion(v: boolean): void;
+  soldier_count(): number;
+  set_time_scale(v: number): void;
+  apply_formation(ui: number, form: number): void;
+  formation_count(): number;
+  formation_slots(k: number): Float32Array;
+  formation_radius(k: number): number;
+  constructor(seed: number);
+  roam(): boolean;
+  /**
+   * LOD 덩어리 (level 1=부대, 2=천부장 그룹): 6개씩 [x,y,r,부대수,색,선택]
+   */
+  blobs(level: number, selected: number): Float32Array;
+  reset(): void;
+  spawn(count: number): void;
+  /**
+   * [x0, y0, x1, y1]
+   */
+  bounds(): Float32Array;
+  sx_ptr(): number;
+  sy_ptr(): number;
+  update(dt: number): void;
+  cohesion(): boolean;
+  set_roam(v: boolean): void;
+  pick_unit(wx: number, wy: number, zoom: number): number;
+  /**
+   * [cx, cy, dx, dy, form, face]
+   */
+  unit_info(ui: number): Float32Array;
+  unit_size(): number;
+}
+
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
+
+export interface InitOutput {
+  readonly memory: WebAssembly.Memory;
+  readonly __wbg_core_free: (a: number, b: number) => void;
+  readonly core_apply_formation: (a: number, b: number, c: number) => void;
+  readonly core_blobs: (a: number, b: number, c: number) => [number, number];
+  readonly core_bounds: (a: number) => [number, number];
+  readonly core_cohesion: (a: number) => number;
+  readonly core_debug_groups: (a: number, b: number) => [number, number];
+  readonly core_formation_count: (a: number) => number;
+  readonly core_formation_radius: (a: number, b: number) => number;
+  readonly core_formation_slots: (a: number, b: number) => [number, number];
+  readonly core_new: (a: number) => number;
+  readonly core_order_move: (a: number, b: number, c: number, d: number) => void;
+  readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
+  readonly core_reset: (a: number) => void;
+  readonly core_roam: (a: number) => number;
+  readonly core_set_cohesion: (a: number, b: number) => void;
+  readonly core_set_roam: (a: number, b: number) => void;
+  readonly core_set_time_scale: (a: number, b: number) => void;
+  readonly core_soldier_count: (a: number) => number;
+  readonly core_spawn: (a: number, b: number) => void;
+  readonly core_sx_ptr: (a: number) => number;
+  readonly core_sy_ptr: (a: number) => number;
+  readonly core_unit_count: (a: number) => number;
+  readonly core_unit_info: (a: number, b: number) => [number, number];
+  readonly core_unit_size: (a: number) => number;
+  readonly core_update: (a: number, b: number) => void;
+  readonly __wbindgen_export_0: WebAssembly.Table;
+  readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+  readonly __wbindgen_start: () => void;
+}
+
+export type SyncInitInput = BufferSource | WebAssembly.Module;
+/**
+* Instantiates the given `module`, which can either be bytes or
+* a precompiled `WebAssembly.Module`.
+*
+* @param {{ module: SyncInitInput }} module - Passing `SyncInitInput` directly is deprecated.
+*
+* @returns {InitOutput}
+*/
+export function initSync(module: { module: SyncInitInput } | SyncInitInput): InitOutput;
+
+/**
+* If `module_or_path` is {RequestInfo} or {URL}, makes a request and
+* for everything else, calls `WebAssembly.instantiate` directly.
+*
+* @param {{ module_or_path: InitInput | Promise<InitInput> }} module_or_path - Passing `InitInput` directly is deprecated.
+*
+* @returns {Promise<InitOutput>}
+*/
+export default function __wbg_init (module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;

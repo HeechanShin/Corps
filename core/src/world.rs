@@ -1,0 +1,556 @@
+use crate::formation::{formations, Formation, FORM_COUNT, FORM_SQUARE, UNIT_SIZE};
+use crate::rng::Rng;
+use std::cmp::Ordering;
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+/// 계층: 부대(백부장, 100명) → 천부장 그룹(10부대) → 만부장 그룹(100부대)
+pub const G1: usize = 10;
+pub const G2: usize = 100;
+pub const CAP_SOLDIERS: usize = 400_000;
+
+// 자유 이동 속도(px/초): 만부장 < 천부장 < 백부장 (병사는 슬롯을 쫓아가므로 가장 빠름)
+pub const SPEED_G2: f32 = 25.0;
+pub const SPEED_G1: f32 = 50.0;
+pub const SPEED_UNIT: f32 = 80.0;
+pub const ARENA: [f32; 4] = [0.0, 0.0, 6500.0, 5000.0];
+const OFS_G1: f32 = 320.0;
+const OFS_UNIT: f32 = 120.0;
+// 응집력: 지휘관에서 leash보다 멀어진 하위 부대를 약하게 끌어당김
+const UNIT_LEASH: f32 = 160.0;
+const G1_LEASH: f32 = 450.0;
+const COH_K: f32 = 0.02;
+
+/// 충돌 레벨 설정.
+/// 백부장: 고정 반지름, 겹침 허용 (rough)
+/// 천부장: 반지름 = 백부장 위치 표준편차 × 0.5, 약하게 (soft)
+/// 만부장: 반지름 = 천부장 위치 표준편차 × 1.0, 병사 위치까지 즉시 분리 (hard)
+struct Level {
+    size: usize,
+    parent: usize,
+    fixed: f32,
+    std: f32,
+    allow: f32,
+    k: f32,
+    hard: bool,
+    iter: usize,
+}
+const LEVELS: [Level; 3] = [
+    Level { size: 1, parent: G1, fixed: 26.0, std: 0.0, allow: 0.5, k: 0.10, hard: false, iter: 1 },
+    Level { size: G1, parent: G2, fixed: 0.0, std: 0.5, allow: 0.0, k: 0.30, hard: false, iter: 1 },
+    Level { size: G2, parent: usize::MAX, fixed: 0.0, std: 1.0, allow: 0.0, k: 1.00, hard: true, iter: 4 },
+];
+
+#[derive(Clone)]
+pub struct Unit {
+    pub first: usize,
+    pub cx: f32,
+    pub cy: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub face: f32,
+    pub form: usize,
+    // 자유 이동용 상태
+    has_wo: bool,
+    wo: [f32; 2],
+    wt: f32,
+    rt: f32,
+    lx: f32,
+    ly: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Group {
+    pub a: usize,
+    pub b: usize,
+    pub x: f32,
+    pub y: f32,
+    pub r: f32,
+}
+
+#[derive(Clone, Copy, Default)]
+struct St2 { wx: f32, wy: f32, t: f32 }
+#[derive(Clone, Copy, Default)]
+struct St1 { ox: f32, oy: f32, t: f32 }
+
+pub struct World {
+    // 병사 한 명당 데이터 (SoA). 30만 명 전부 개별 보관.
+    pub sx: Vec<f32>,
+    pub sy: Vec<f32>,
+    pub tx: Vec<f32>,
+    pub ty: Vec<f32>,
+    pub sph: Vec<f32>,
+    pub units: Vec<Unit>,
+    pub forms: Vec<Formation>,
+    rng: Rng,
+    pub roam: bool,
+    pub cohesion: bool,
+    pub time_scale: f32,
+    st2: Vec<St2>,
+    st1: Vec<St1>,
+}
+
+fn center(pts: &[[f32; 2]]) -> [f32; 2] {
+    let (mut x, mut y) = (0.0, 0.0);
+    for p in pts { x += p[0]; y += p[1]; }
+    [x / pts.len() as f32, y / pts.len() as f32]
+}
+fn std_dev(pts: &[[f32; 2]], c: [f32; 2]) -> f32 {
+    let mut v = 0.0;
+    for p in pts { v += (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2); }
+    (v / pts.len() as f32).sqrt()
+}
+fn step_vec(x: f32, y: f32, wx: f32, wy: f32, v: f32) -> (f32, f32) {
+    let (dx, dy) = (wx - x, wy - y);
+    let d = dx.hypot(dy);
+    if d < 1.0 { return (0.0, 0.0); }
+    let m = d.min(v) / d;
+    (dx * m, dy * m)
+}
+
+impl World {
+    pub fn new(seed: u32) -> Self {
+        World {
+            sx: Vec::with_capacity(CAP_SOLDIERS),
+            sy: Vec::with_capacity(CAP_SOLDIERS),
+            tx: Vec::with_capacity(CAP_SOLDIERS),
+            ty: Vec::with_capacity(CAP_SOLDIERS),
+            sph: Vec::with_capacity(CAP_SOLDIERS),
+            units: Vec::new(),
+            forms: formations(),
+            rng: Rng::new(seed),
+            roam: true,
+            cohesion: true,
+            time_scale: 1.0,
+            st2: Vec::new(),
+            st1: Vec::new(),
+        }
+    }
+
+    pub fn soldier_count(&self) -> usize { self.sx.len() }
+
+    pub fn reset(&mut self) {
+        self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear();
+        self.units.clear(); self.st1.clear(); self.st2.clear();
+    }
+
+    pub fn make_unit(&mut self, cx: f32, cy: f32, form: usize) -> usize {
+        let first = self.sx.len();
+        for i in 0..UNIT_SIZE {
+            let s = self.forms[form].slots[i];
+            self.sx.push(cx + s[0]); self.sy.push(cy + s[1]);
+            self.tx.push(cx + s[0]); self.ty.push(cy + s[1]);
+            let p = 0.85 + self.rng.f32() * 0.3;
+            self.sph.push(p);
+        }
+        self.units.push(Unit {
+            first, cx, cy, dx: cx, dy: cy, face: 0.0, form,
+            has_wo: false, wo: [0.0; 2], wt: 0.0, rt: 0.0, lx: cx, ly: cy,
+        });
+        self.units.len() - 1
+    }
+
+    /// 계층 구조에 맞춰 배치: 천부장 블록(5×2부대) → 만부장 블록(2×5 천부장 블록)
+    pub fn spawn_pos(i: usize) -> (f32, f32) {
+        let (g2, r) = (i / G2, i % G2);
+        let (g1, k) = (r / G1, r % G1);
+        let bx = (g2 % 7) as f32 * 1000.0;
+        let by = (g2 / 7) as f32 * 1000.0;
+        let gx = (g1 % 2) as f32 * 340.0;
+        let gy = (g1 / 2) as f32 * 170.0;
+        (200.0 + bx + gx + (k % 5) as f32 * 64.0, 200.0 + by + gy + (k / 5) as f32 * 64.0)
+    }
+
+    pub fn spawn(&mut self, count: usize) {
+        for _ in 0..count {
+            if self.sx.len() + UNIT_SIZE > CAP_SOLDIERS { break; }
+            let (x, y) = Self::spawn_pos(self.units.len());
+            self.make_unit(x, y, FORM_SQUARE);
+        }
+    }
+
+    // ---------- 진형 / 명령 ----------
+
+    /// 슬롯 월드 좌표를 계산하고, 병사와 슬롯을 같은 축으로 정렬해 짝지음(이동 시 교차 최소화)
+    pub fn apply_formation(&mut self, ui: usize, form: usize, face: f32) {
+        let form = form.min(FORM_COUNT - 1);
+        let (first, dx, dy) = { let u = &mut self.units[ui]; u.form = form; u.face = face; (u.first, u.dx, u.dy) };
+        let mut wx = [0f32; UNIT_SIZE];
+        let mut wy = [0f32; UNIT_SIZE];
+        let (rs, rc) = (face + FRAC_PI_2).sin_cos();
+        for (i, s) in self.forms[form].slots.iter().enumerate() {
+            wx[i] = dx + s[0] * rc - s[1] * rs;
+            wy[i] = dy + s[0] * rs + s[1] * rc;
+        }
+        let (ay, ax) = face.sin_cos();
+        let (bx, by) = (-ay, ax);
+        let key = |x: f32, y: f32| (x * ax + y * ay) * 1000.0 + (x * bx + y * by);
+        let mut sold: [usize; UNIT_SIZE] = std::array::from_fn(|i| first + i);
+        sold.sort_by(|&a, &b| key(self.sx[a], self.sy[a]).partial_cmp(&key(self.sx[b], self.sy[b])).unwrap_or(Ordering::Equal));
+        let mut slot: [usize; UNIT_SIZE] = std::array::from_fn(|i| i);
+        slot.sort_by(|&a, &b| key(wx[a], wy[a]).partial_cmp(&key(wx[b], wy[b])).unwrap_or(Ordering::Equal));
+        for i in 0..UNIT_SIZE {
+            self.tx[sold[i]] = wx[slot[i]];
+            self.ty[sold[i]] = wy[slot[i]];
+        }
+    }
+
+    pub fn order_move(&mut self, ui: usize, x: f32, y: f32) {
+        let (a, far, form, face) = {
+            let u = &self.units[ui];
+            ((y - u.dy).atan2(x - u.dx), (x - u.cx).hypot(y - u.cy) > 8.0, u.form, u.face)
+        };
+        self.units[ui].dx = x;
+        self.units[ui].dy = y;
+        self.apply_formation(ui, form, if far { a } else { face });
+    }
+
+    /// 화면 좌표에서 선택 가능한 부대. 없으면 None
+    pub fn pick_unit(&self, wx: f32, wy: f32, zoom: f32) -> Option<usize> {
+        let mut best = None;
+        let mut bd = f32::MAX;
+        for (i, u) in self.units.iter().enumerate() {
+            let d = (wx - u.cx).hypot(wy - u.cy);
+            let r = self.forms[u.form].radius + 6.0 / zoom;
+            if d < r && d < bd { bd = d; best = Some(i); }
+        }
+        best
+    }
+
+    // ---------- 그룹/지휘관 ----------
+
+    pub fn shift_units(&mut self, a: usize, b: usize, ddx: f32, ddy: f32, hard: bool) {
+        for ui in a..b {
+            let u = &mut self.units[ui];
+            u.cx += ddx; u.cy += ddy; u.dx += ddx; u.dy += ddy;
+            let first = u.first;
+            for i in first..first + UNIT_SIZE {
+                self.tx[i] += ddx; self.ty[i] += ddy;
+                if hard { self.sx[i] += ddx; self.sy[i] += ddy; }
+            }
+        }
+    }
+
+    /// level 0=백부장(부대), 1=천부장, 2=만부장 의 충돌용 그룹(중심, 반지름)
+    pub fn build_groups(&self, li: usize) -> Vec<Group> {
+        let l = &LEVELS[li];
+        let n = self.units.len();
+        let mut gs = Vec::with_capacity(n / l.size + 1);
+        let mut a = 0;
+        while a < n {
+            let b = (a + l.size).min(n);
+            if l.size == 1 {
+                let u = &self.units[a];
+                gs.push(Group { a, b, x: u.cx, y: u.cy, r: l.fixed });
+                a = b;
+                continue;
+            }
+            let mut children: Vec<[f32; 2]> = Vec::with_capacity(G1);
+            if l.size == G1 {
+                for u in &self.units[a..b] { children.push([u.cx, u.cy]); }
+            } else {
+                let mut t = a;
+                while t < b {
+                    let tb = (t + G1).min(b);
+                    let pts: Vec<[f32; 2]> = self.units[t..tb].iter().map(|u| [u.cx, u.cy]).collect();
+                    children.push(center(&pts));
+                    t = tb;
+                }
+            }
+            let c = center(&children);
+            gs.push(Group { a, b, x: c[0], y: c[1], r: (std_dev(&children, c) * l.std).max(20.0) });
+            a = b;
+        }
+        gs
+    }
+
+    /// 표시용: 부대 외곽까지 포함한 경계 원 (size 단위 부대 묶음)
+    pub fn bound_groups(&self, size: usize) -> Vec<Group> {
+        let n = self.units.len();
+        let mut gs = Vec::new();
+        let mut a = 0;
+        while a < n {
+            let b = (a + size).min(n);
+            let m = (b - a) as f32;
+            let (mut mx, mut my) = (0.0, 0.0);
+            for u in &self.units[a..b] { mx += u.cx; my += u.cy; }
+            mx /= m; my /= m;
+            let mut r: f32 = 0.0;
+            for u in &self.units[a..b] { r = r.max((u.cx - mx).hypot(u.cy - my) + self.forms[u.form].radius); }
+            gs.push(Group { a, b, x: mx, y: my, r });
+            a = b;
+        }
+        gs
+    }
+
+    pub fn bounds(&self) -> [f32; 4] {
+        let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for u in &self.units { b[0] = b[0].min(u.cx); b[1] = b[1].min(u.cy); b[2] = b[2].max(u.cx); b[3] = b[3].max(u.cy); }
+        if self.units.is_empty() { [0.0, 0.0, 1.0, 1.0] } else { b }
+    }
+
+    // ---------- 응집력 / 충돌 ----------
+
+    fn cohere(&mut self, f: f32) {
+        let g1 = self.build_groups(1);
+        let g2 = self.build_groups(2);
+        for g in &g1 {
+            for i in g.a..g.b {
+                let u = &self.units[i];
+                let (dx, dy) = (g.x - u.cx, g.y - u.cy);
+                let d = dx.hypot(dy);
+                if d > UNIT_LEASH {
+                    let m = (d - UNIT_LEASH) * COH_K * f / d;
+                    self.shift_units(i, i + 1, dx * m, dy * m, false);
+                }
+            }
+        }
+        for g in &g1 {
+            let p = g2[g.a / G2];
+            let (dx, dy) = (p.x - g.x, p.y - g.y);
+            let d = dx.hypot(dy);
+            if d > G1_LEASH {
+                let m = (d - G1_LEASH) * COH_K * f / d;
+                self.shift_units(g.a, g.b, dx * m, dy * m, false);
+            }
+        }
+    }
+
+    fn collide(&mut self, dt: f32) {
+        let f = (dt * 60.0).min(1.0);
+        if self.cohesion { self.cohere(f); }
+        for li in 0..LEVELS.len() {
+            let l = &LEVELS[li];
+            for _ in 0..l.iter {
+                let gs = self.build_groups(li);
+                // 같은 상위 그룹 안의 형제끼리만 비교 (블록 단위 → O(n·블록크기))
+                let per_block = if l.parent == usize::MAX { gs.len().max(1) } else { l.parent / l.size };
+                for block in gs.chunks(per_block) {
+                    for i in 0..block.len() {
+                        for j in i + 1..block.len() {
+                            let (ga, gb) = (block[i], block[j]);
+                            let (mut dx, mut dy) = (gb.x - ga.x, gb.y - ga.y);
+                            let mut d = dx.hypot(dy);
+                            let pen = ga.r + gb.r - d - l.allow * ga.r.min(gb.r);
+                            if pen <= 0.0 { continue; }
+                            if d < 1e-3 { dx = 1.0; dy = 0.0; d = 1.0; }
+                            let (nx, ny) = (dx / d, dy / d);
+                            let (wa, wb) = ((ga.b - ga.a) as f32, (gb.b - gb.a) as f32);
+                            let push = pen * (l.k * f).min(1.0);
+                            let (pa, pb) = (push * wb / (wa + wb), push * wa / (wa + wb)); // 큰 쪽이 덜 밀림
+                            self.shift_units(ga.a, ga.b, -nx * pa, -ny * pa, l.hard);
+                            self.shift_units(gb.a, gb.b, nx * pb, ny * pb, l.hard);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- 자유 이동 ----------
+
+    fn rand_ofs(&mut self, r: f32) -> [f32; 2] {
+        let a = self.rng.range(0.0, TAU);
+        let d = self.rng.f32().sqrt() * r;
+        [a.cos() * d, a.sin() * d]
+    }
+
+    fn wander(&mut self, dt: f32) {
+        let mut g2 = self.build_groups(2);
+        for k in 0..g2.len() {
+            if self.st2.len() <= k { self.st2.push(St2::default()); }
+            let g = g2[k];
+            let mut s = self.st2[k];
+            s.t -= dt;
+            if s.t <= 0.0 || (s.wx - g.x).hypot(s.wy - g.y) < 60.0 {
+                s.wx = self.rng.range(ARENA[0], ARENA[2]);
+                s.wy = self.rng.range(ARENA[1], ARENA[3]);
+                s.t = self.rng.range(40.0, 90.0);
+            }
+            self.st2[k] = s;
+            let (vx, vy) = step_vec(g.x, g.y, s.wx, s.wy, SPEED_G2 * dt);
+            self.shift_units(g.a, g.b, vx, vy, false);
+            g2[k].x += vx; g2[k].y += vy;
+        }
+        let mut g1 = self.build_groups(1);
+        for k in 0..g1.len() {
+            if self.st1.len() <= k { self.st1.push(St1::default()); }
+            let g = g1[k];
+            let p = g2[g.a / G2];
+            let mut s = self.st1[k];
+            s.t -= dt;
+            if s.t <= 0.0 {
+                let o = self.rand_ofs(OFS_G1);
+                s.ox = o[0]; s.oy = o[1];
+                s.t = self.rng.range(8.0, 20.0);
+            }
+            self.st1[k] = s;
+            let (vx, vy) = step_vec(g.x, g.y, p.x + s.ox, p.y + s.oy, SPEED_G1 * dt);
+            self.shift_units(g.a, g.b, vx, vy, false);
+            g1[k].x += vx; g1[k].y += vy;
+        }
+        for g in &g1 {
+            for i in g.a..g.b {
+                if !self.units[i].has_wo {
+                    let wo = self.rand_ofs(OFS_UNIT);
+                    let (wt, rt) = (self.rng.range(4.0, 10.0), self.rng.range(3.0, 8.0));
+                    let u = &mut self.units[i];
+                    u.has_wo = true; u.wo = wo; u.wt = wt; u.rt = rt; u.lx = u.cx; u.ly = u.cy;
+                }
+                self.units[i].wt -= dt;
+                if self.units[i].wt <= 0.0 {
+                    let wo = self.rand_ofs(OFS_UNIT);
+                    let wt = self.rng.range(4.0, 10.0);
+                    let u = &mut self.units[i];
+                    u.wo = wo; u.wt = wt;
+                }
+                let (cx, cy, wo) = { let u = &self.units[i]; (u.cx, u.cy, u.wo) };
+                let (vx, vy) = step_vec(cx, cy, g.x + wo[0], g.y + wo[1], SPEED_UNIT * dt);
+                self.shift_units(i, i + 1, vx, vy, false);
+                self.units[i].rt -= dt;
+                if self.units[i].rt <= 0.0 {
+                    // 이동 방향으로 정렬, 가끔 진형 변경
+                    self.units[i].rt = self.rng.range(5.0, 12.0);
+                    let u = &self.units[i];
+                    let moved = (u.cx - u.lx).hypot(u.cy - u.ly);
+                    let face = if moved > 15.0 { (u.cy - u.ly).atan2(u.cx - u.lx) } else { u.face };
+                    let cur = u.form;
+                    let form = if self.rng.f32() < 0.3 { self.rng.below(FORM_COUNT) } else { cur };
+                    let u = &mut self.units[i];
+                    u.lx = u.cx; u.ly = u.cy;
+                    self.apply_formation(i, form, face);
+                }
+            }
+        }
+    }
+
+    // ---------- 한 프레임 ----------
+
+    pub fn update(&mut self, dt: f32) {
+        let dt = dt * self.time_scale;
+        if self.roam { self.wander(dt); }
+        let k = (dt * 3.0).min(1.0);
+        for u in &mut self.units {
+            u.cx += (u.dx - u.cx) * k;
+            u.cy += (u.dy - u.cy) * k;
+        }
+        self.collide(dt);
+        let step = 60.0 * dt;
+        let n = self.sx.len();
+        let (sx, sy, tx, ty, sph) = (&mut self.sx[..n], &mut self.sy[..n], &self.tx[..n], &self.ty[..n], &self.sph[..n]);
+        for i in 0..n {
+            let (ddx, ddy) = (tx[i] - sx[i], ty[i] - sy[i]);
+            let d2 = ddx * ddx + ddy * ddy;
+            if d2 < 0.0004 { continue; }
+            let d = d2.sqrt();
+            let v = d.min(step * sph[i] * 1.4 + d * 0.04);
+            sx[i] += ddx / d * v;
+            sy[i] += ddy / d * v;
+        }
+    }
+
+    // ---------- 렌더러용 요약 (LOD) ----------
+
+    pub fn color_index(unit: usize) -> f32 { ((unit / G1) % 6) as f32 }
+
+    /// level 1: 부대(백부장) 단위 덩어리, level 2: 천부장 그룹 단위 덩어리.
+    /// 각 덩어리 = [x, y, 반지름, 포함 부대 수, 색 인덱스, 선택 포함 여부]
+    pub fn blobs(&self, level: u8, selected: i32) -> Vec<f32> {
+        let mut out = Vec::new();
+        let mut push = |g: &Group, r: f32| {
+            let sel = selected >= g.a as i32 && selected < g.b as i32;
+            out.extend_from_slice(&[g.x, g.y, r, (g.b - g.a) as f32, Self::color_index(g.a), sel as u8 as f32]);
+        };
+        match level {
+            1 => for (i, u) in self.units.iter().enumerate() {
+                push(&Group { a: i, b: i + 1, x: u.cx, y: u.cy, r: 0.0 }, self.forms[u.form].radius);
+            },
+            _ => for g in self.bound_groups(G1) { push(&g, g.r); },
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world(units: usize) -> World { let mut w = World::new(1); w.spawn(units); w }
+
+    #[test]
+    fn every_soldier_is_stored_individually() {
+        let w = world(3000);
+        assert_eq!(w.soldier_count(), 300_000);
+        assert_eq!(w.tx.len(), 300_000);
+        assert!(w.sx.iter().chain(&w.sy).all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn formations_have_100_slots() {
+        for f in formations() { assert_eq!(f.slots.len(), UNIT_SIZE); }
+    }
+
+    #[test]
+    fn formation_change_moves_soldiers_to_new_slots() {
+        let mut w = world(1);
+        w.roam = false;
+        w.apply_formation(0, 0, 0.0); // 횡대
+        for _ in 0..600 { w.update(1.0 / 60.0); }
+        let xs: Vec<f32> = w.sx[..100].to_vec();
+        let (mn, mx) = (xs.iter().cloned().fold(f32::MAX, f32::min), xs.iter().cloned().fold(f32::MIN, f32::max));
+        let ys: Vec<f32> = w.sy[..100].to_vec();
+        let (ymn, ymx) = (ys.iter().cloned().fold(f32::MAX, f32::min), ys.iter().cloned().fold(f32::MIN, f32::max));
+        // 횡대(face=0 → 진행방향이 +x, 대열은 y로 펼쳐짐): 폭 약 108, 깊이 약 4
+        assert!((ymx - ymn) > 100.0 && (mx - mn) < 10.0, "x:{} y:{}", mx - mn, ymx - ymn);
+    }
+
+    fn max_overlap(w: &World, li: usize) -> f32 {
+        let l = &LEVELS[li];
+        let gs = w.build_groups(li);
+        let per = if l.parent == usize::MAX { gs.len() } else { l.parent / l.size };
+        let mut m: f32 = 0.0;
+        for blk in gs.chunks(per) {
+            for i in 0..blk.len() { for j in i + 1..blk.len() {
+                let (a, b) = (blk[i], blk[j]);
+                m = m.max((a.r + b.r - (a.x - b.x).hypot(a.y - b.y)) / a.r.min(b.r));
+            } }
+        }
+        m
+    }
+
+    #[test]
+    fn hierarchical_collision_strengths() {
+        let mut w = world(200);
+        w.roam = false;
+        // 천부장 그룹 하나를 다른 만부장 그룹 한가운데로, 같은 만부장 안의 천부장 그룹끼리도 겹치게 보냄
+        let (tx, ty) = (w.units[150].cx, w.units[150].cy);
+        for i in 0..10 { w.order_move(i, tx, ty); }
+        let (ax, ay) = (w.units[0].dx + 20.0, w.units[0].dy + 20.0);
+        for i in 10..20 { w.order_move(i, ax, ay); }
+        for _ in 0..600 { w.update(1.0 / 30.0); }
+        let (rough, soft, hard) = (max_overlap(&w, 0), max_overlap(&w, 1), max_overlap(&w, 2));
+        assert!(hard < 0.02, "만부장은 겹치면 안 됨: {hard}");
+        assert!(soft < 0.3, "천부장은 약간만: {soft}");
+        assert!(rough < 0.6, "백부장은 허용 범위: {rough}");
+    }
+
+    #[test]
+    fn roaming_moves_commanders_at_hierarchical_speeds() {
+        let mut w = world(100);
+        let a2 = w.build_groups(2)[0];
+        let a1 = w.build_groups(1)[0];
+        for _ in 0..600 { w.update(1.0 / 60.0); } // 10초
+        let b2 = w.build_groups(2)[0];
+        let b1 = w.build_groups(1)[0];
+        let d2 = (a2.x - b2.x).hypot(a2.y - b2.y);
+        let d1 = (a1.x - b1.x).hypot(a1.y - b1.y);
+        // 만부장 중심은 천부장 중심들의 평균이므로, 자체 이동(25px/s)에 하위 오프셋 변동(최대 OFS_G1)이 더해질 수 있음
+        assert!(d2 > 100.0 && d2 <= SPEED_G2 * 10.0 + OFS_G1 + 1.0, "만부장 10초 이동 {d2}");
+        assert!(d1 > 0.0 && d1 <= (SPEED_G2 + SPEED_G1) * 10.0 + OFS_UNIT + 1.0, "천부장 이동 {d1}");
+    }
+
+    #[test]
+    fn deterministic_for_same_seed() {
+        let run = || { let mut w = world(50); for _ in 0..300 { w.update(1.0 / 60.0); } w.sx.clone() };
+        assert_eq!(run(), run());
+    }
+}

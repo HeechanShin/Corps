@@ -1,0 +1,31 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_core_free: (a: number, b: number) => void;
+export const core_apply_formation: (a: number, b: number, c: number) => void;
+export const core_blobs: (a: number, b: number, c: number) => [number, number];
+export const core_bounds: (a: number) => [number, number];
+export const core_cohesion: (a: number) => number;
+export const core_debug_groups: (a: number, b: number) => [number, number];
+export const core_formation_count: (a: number) => number;
+export const core_formation_radius: (a: number, b: number) => number;
+export const core_formation_slots: (a: number, b: number) => [number, number];
+export const core_new: (a: number) => number;
+export const core_order_move: (a: number, b: number, c: number, d: number) => void;
+export const core_pick_unit: (a: number, b: number, c: number, d: number) => number;
+export const core_reset: (a: number) => void;
+export const core_roam: (a: number) => number;
+export const core_set_cohesion: (a: number, b: number) => void;
+export const core_set_roam: (a: number, b: number) => void;
+export const core_set_time_scale: (a: number, b: number) => void;
+export const core_soldier_count: (a: number) => number;
+export const core_spawn: (a: number, b: number) => void;
+export const core_sx_ptr: (a: number) => number;
+export const core_sy_ptr: (a: number) => number;
+export const core_unit_count: (a: number) => number;
+export const core_unit_info: (a: number, b: number) => [number, number];
+export const core_unit_size: (a: number) => number;
+export const core_update: (a: number, b: number) => void;
+export const __wbindgen_export_0: WebAssembly.Table;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __wbindgen_start: () => void;

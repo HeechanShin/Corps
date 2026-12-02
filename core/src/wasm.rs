@@ -1,0 +1,56 @@
+//! 웹(wasm-bindgen) 셸. 코어 로직은 전혀 포함하지 않고 World를 JS에 노출만 한다.
+//! 병사 위치는 복사 없이 wasm 메모리를 직접 Float32Array로 읽는다 (sx_ptr/sy_ptr).
+use crate::formation::{FORM_COUNT, UNIT_SIZE};
+use crate::world::World;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub struct Core { w: World }
+
+#[wasm_bindgen]
+impl Core {
+    #[wasm_bindgen(constructor)]
+    pub fn new(seed: u32) -> Core { Core { w: World::new(seed) } }
+
+    pub fn spawn(&mut self, count: usize) { self.w.spawn(count); }
+    pub fn reset(&mut self) { self.w.reset(); }
+    pub fn update(&mut self, dt: f32) { self.w.update(dt); }
+
+    pub fn soldier_count(&self) -> usize { self.w.soldier_count() }
+    pub fn unit_count(&self) -> usize { self.w.units.len() }
+    pub fn unit_size(&self) -> usize { UNIT_SIZE }
+    pub fn sx_ptr(&self) -> *const f32 { self.w.sx.as_ptr() }
+    pub fn sy_ptr(&self) -> *const f32 { self.w.sy.as_ptr() }
+
+    pub fn set_roam(&mut self, v: bool) { self.w.roam = v; }
+    pub fn roam(&self) -> bool { self.w.roam }
+    pub fn set_cohesion(&mut self, v: bool) { self.w.cohesion = v; }
+    pub fn cohesion(&self) -> bool { self.w.cohesion }
+    pub fn set_time_scale(&mut self, v: f32) { self.w.time_scale = v; }
+
+    pub fn pick_unit(&self, wx: f32, wy: f32, zoom: f32) -> i32 {
+        self.w.pick_unit(wx, wy, zoom).map(|i| i as i32).unwrap_or(-1)
+    }
+    pub fn order_move(&mut self, ui: usize, x: f32, y: f32) { if ui < self.w.units.len() { self.w.order_move(ui, x, y); } }
+    pub fn apply_formation(&mut self, ui: usize, form: usize) {
+        if ui < self.w.units.len() { let f = self.w.units[ui].face; self.w.apply_formation(ui, form, f); }
+    }
+
+    /// [cx, cy, dx, dy, form, face]
+    pub fn unit_info(&self, ui: usize) -> Vec<f32> {
+        let u = &self.w.units[ui];
+        vec![u.cx, u.cy, u.dx, u.dy, u.form as f32, u.face]
+    }
+    pub fn formation_count(&self) -> usize { FORM_COUNT }
+    pub fn formation_radius(&self, k: usize) -> f32 { self.w.forms[k].radius }
+    pub fn formation_slots(&self, k: usize) -> Vec<f32> { self.w.forms[k].slots.iter().flat_map(|s| *s).collect() }
+
+    /// [x0, y0, x1, y1]
+    pub fn bounds(&self) -> Vec<f32> { self.w.bounds().to_vec() }
+    /// LOD 덩어리 (level 1=부대, 2=천부장 그룹): 6개씩 [x,y,r,부대수,색,선택]
+    pub fn blobs(&self, level: u8, selected: i32) -> Vec<f32> { self.w.blobs(level, selected) }
+    /// 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
+    pub fn debug_groups(&self, li: usize) -> Vec<f32> {
+        self.w.build_groups(li).iter().flat_map(|g| [g.x, g.y, g.r]).collect()
+    }
+}
