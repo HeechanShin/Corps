@@ -17,6 +17,7 @@ export class Core {
   attack_move(ui: number, x: number, y: number): void;
   clear_order(level: number, idx: number): void;
   follow_step(dt: number): void;
+  local_avoid(): boolean;
   /**
    * 명령 중인 단위: [level, 중심x, 중심y, 목적지x, 목적지y, 공격(1/0)] 반복
    */
@@ -41,9 +42,6 @@ export class Core {
    */
   group_circle(level: number, idx: number): Float32Array;
   set_cohesion(v: boolean): void;
-  /**
-   * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
-   */
   set_use_flow(v: boolean): void;
   /**
    * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
@@ -91,6 +89,11 @@ export class Core {
    * 부대의 이동은 자기·천부장·만부장 명령 방향의 가중 평균 (가중치는 set_intent_weights)
    */
   order_move_node(level: number, idx: number, x: number, y: number): void;
+  /**
+   * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+   * 부대 사이 국소 회피 on/off (기본 켜짐)
+   */
+  set_local_avoid(v: boolean): void;
   /**
    * 접근 시 걷는 대신 달려감 (기본 꺼짐)
    */
@@ -263,6 +266,7 @@ export interface InitOutput {
   readonly core_group_circle: (a: number, b: number, c: number) => [number, number];
   readonly core_hp_summary: (a: number) => [number, number];
   readonly core_hull_gap: (a: number, b: number, c: number, d: number) => number;
+  readonly core_local_avoid: (a: number) => number;
   readonly core_new: (a: number) => number;
   readonly core_noise: (a: number) => number;
   readonly core_noise_table_ptr: (a: number) => number;
@@ -291,6 +295,7 @@ export interface InitOutput {
   readonly core_set_enemy_commander_collision: (a: number, b: number) => void;
   readonly core_set_faction: (a: number, b: number, c: number) => void;
   readonly core_set_intent_weights: (a: number, b: number, c: number, d: number) => void;
+  readonly core_set_local_avoid: (a: number, b: number) => void;
   readonly core_set_noise: (a: number, b: number) => void;
   readonly core_set_range: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_roam: (a: number, b: number) => void;

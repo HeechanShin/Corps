@@ -114,6 +114,9 @@ impl Core {
     pub fn order_lines(&self) -> Vec<f32> { self.w.order_lines() }
     // ----- 지형 (위계별 LOD): 종류 0 평지 1 진흙(×0.7) 2 늪(×0.4) 3 작은 장애물 4 중간 장애물 5 큰 장애물 -----
     /// 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+    /// 부대 사이 국소 회피 on/off (기본 켜짐)
+    pub fn set_local_avoid(&mut self, v: bool) { self.w.local_avoid = v; }
+    pub fn local_avoid(&self) -> bool { self.w.local_avoid }
     pub fn set_use_flow(&mut self, v: bool) { self.w.use_flow = v; }
     pub fn use_flow(&self) -> bool { self.w.use_flow }
     /// 지금까지 계산한 흐름장 수

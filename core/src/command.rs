@@ -121,6 +121,11 @@ impl World {
             busy[2][m] = (tgt(&self.targets.g2, m) >= 0) || busy[1][a / G1..(b + G1 - 1) / G1].iter().any(|v| *v);
         }
         let mut dirv: [Vec<Option<(f32, f32, bool)>>; 3] = [vec![None; nu], vec![None; n1], vec![None; n2]];   // 흐름장 방향 (단위 방향, 직선 여부)
+        // 직전 프레임에 회피(양보)로 느려진 부대가 있는 단위는 진전이 없어도 막힌 것으로 보지 않는다 (줄 서서 기다리는 중)
+        self.yielded.resize(nu, false);
+        let mut yb = [self.yielded.clone(), vec![false; n1], vec![false; n2]];
+        for k in 0..n1 { let (a, b) = self.node_range(1, k); yb[1][k] = yb[0][a..b].iter().any(|v| *v); }
+        for m in 0..n2 { let (a, b) = self.node_range(2, m); yb[2][m] = yb[0][a..b].iter().any(|v| *v); }
         let mut cen: [Vec<(f32, f32)>; 3] = [vec![(0.0, 0.0); nu], vec![(0.0, 0.0); n1], vec![(0.0, 0.0); n2]];
         let max_step = MARCH_SPEED * dt;
         for lvl in 0..3 {
@@ -138,7 +143,7 @@ impl World {
                 let flow = if self.use_flow { self.pathing.direction(&self.terrain, lvl + 1, c.0, c.1, o.gx, o.gy) } else { None };
                 let rem = flow.map_or(d, |f| f.2);
                 dirv[lvl][n] = flow.map(|f| (f.0, f.1, f.3));
-                if rem > o.prev - 0.2 * max_step { o.stuck += dt } else { o.stuck = 0.0 }
+                if rem > o.prev - 0.2 * max_step { if !yb[lvl][n] { o.stuck += dt } } else { o.stuck = 0.0 }
                 o.prev = rem;
                 if o.stuck > STUCK_GIVE_UP { *o = Order::default(); }
             }
@@ -180,6 +185,7 @@ impl World {
 
         // 3) 부대별 가중합: 의도 방향 Σ w·dir / Σ w (정지 의도는 가중치만 차지) × 행군 속도
         let w = self.intent_w;
+        let mut vel = vec![(0.0f32, 0.0f32); nu];
         for i in 0..nu {
             if self.unit_alive[i] == 0 { continue; }
             let (mut sx, mut sy, mut sw) = (0.0f32, 0.0f32, 0.0f32);
@@ -200,11 +206,96 @@ impl World {
             }
             if sw > 0.0 && (sx != 0.0 || sy != 0.0) {
                 let k = max_step / sw * self.terrain.speed_at(self.units[i].dx, self.units[i].dy);   // 진흙·늪에서는 느려짐
-                self.shift_units(i, i + 1, sx * k, sy * k, false);
+                vel[i] = (sx * k, sy * k);
             }
         }
+        // 4) 국소 회피: 아군 부대끼리 부딪힐 것 같으면 비켜 가고, 앞이 막혀 있으면 속도를 맞춘다. 그 다음 이동 적용
+        let mut yielded = vec![false; nu];
+        if self.local_avoid { self.avoid_units(&mut vel, dt, &mut yielded); }
+        self.yielded = yielded;
+        for i in 0..nu { if vel[i] != (0.0, 0.0) { self.shift_units(i, i + 1, vel[i].0, vel[i].1, false); } }
         let _ = UNIT_SIZE;
         self.sync_orders();
+    }
+}
+
+/// 회피 파라미터: 부대 회피 반지름(px), 예측 시간(초), 양보를 시작하는 앞 간격
+const AV_R: f32 = 22.0;
+const AV_T: f32 = 1.2;
+const AV_CELL: f32 = 160.0;
+
+impl World {
+    /// 국소 회피 (아군 부대끼리). vel = 부대별 이번 프레임 이동량(px/프레임). 방향을 비껴 틀고, 앞 부대가 느리면 속도를 맞춘다.
+    /// 양보는 목적지까지 남은 거리가 먼 쪽이 한다 (앞서 가는 쪽이 우선). 멈춰 선 부대는 장애물처럼 비켜 간다.
+    /// yielded[i] = 이번 프레임 앞 부대 때문에 느려졌는가 (대기 중이라 명령 포기 판정에서 제외하기 위함)
+    pub(crate) fn avoid_units(&self, vel: &mut [(f32, f32)], dt: f32, yielded: &mut [bool]) {
+        let nu = self.units.len();
+        use std::collections::HashMap;
+        let mut grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        for i in 0..nu {
+            if self.unit_alive[i] == 0 { continue; }
+            let u = &self.units[i];
+            grid.entry(((u.dx / AV_CELL).floor() as i32, (u.dy / AV_CELL).floor() as i32)).or_default().push(i as u32);
+        }
+        // 목적지까지 남은 거리 (명령이 없으면 0 = 가장 우선: 서 있는 부대는 비켜 가야 하는 장애물)
+        let goal_d: Vec<f32> = (0..nu).map(|i| { let u = &self.units[i]; if u.has_goal { (u.gx - u.dx).hypot(u.gy - u.dy) } else { 0.0 } }).collect();
+        let dmin = 2.0 * AV_R;
+        let look = AV_T * crate::world::MARCH_SPEED + dmin;
+        let inv = 1.0 / dt.max(1e-4);
+        let orig: Vec<(f32, f32)> = vel.to_vec();
+        for i in 0..nu {
+            let (ox, oy) = orig[i];
+            let speed = (ox * ox + oy * oy).sqrt() * inv;
+            if speed < 1e-3 || self.unit_alive[i] == 0 { continue; }
+            let (dx, dy) = (ox * inv / speed, oy * inv / speed);
+            let (vx, vy) = (dx * speed, dy * speed);
+            let (ui, fi) = (&self.units[i], self.units[i].faction);
+            let (cx, cy) = ((ui.dx / AV_CELL).floor() as i32, (ui.dy / AV_CELL).floor() as i32);
+            let (mut lx, mut ly, mut scale) = (0.0f32, 0.0f32, 1.0f32);
+            for gy in cy - 1..=cy + 1 { for gx in cx - 1..=cx + 1 {
+                let Some(cell) = grid.get(&(gx, gy)) else { continue };
+                for &j in cell {
+                    let j = j as usize;
+                    if j == i || self.units[j].faction != fi { continue; }
+                    let (px, py) = (self.units[j].dx - ui.dx, self.units[j].dy - ui.dy);
+                    let d = px.hypot(py);
+                    if d > look || d < 1e-3 { continue; }
+                    let (jvx, jvy) = (orig[j].0 * inv, orig[j].1 * inv);
+                    // 같은 속도로 함께 가는 부대(같은 대형·같은 명령)는 서로 신경 쓰지 않는다 (대형은 응집·충돌이 맡는다)
+                    if (vx - jvx).hypot(vy - jvy) < 0.1 * speed + 2.0 && d > dmin { continue; }
+                    // 서 있는 아군은 비켜 갈 대상이 아니다 (지나가는 부대가 밀어내는 것은 부대 충돌이 맡는다: 대형이 흐트러지지 않게)
+                    if (jvx * jvx + jvy * jvy).sqrt() < 0.05 * speed + 1.0 { continue; }
+                    let closing = ((vx - jvx) * px + (vy - jvy) * py) / d;
+                    let gap = d - dmin;
+                    let t = if gap <= 0.0 { 0.0 } else if closing > 1.0 { gap / closing } else { f32::INFINITY };
+                    if t < AV_T {
+                        // 비켜 가기: 이웃이 있는 쪽의 반대 방향으로 옆걸음. 정면이면 모두 같은 쪽(시계 방향)으로 비껴 서로 오른쪽으로 지나간다
+                        let cross = dx * py - dy * px;
+                        let sgn = if cross.abs() < 0.15 * d { 1.0 } else if cross > 0.0 { 1.0 } else { -1.0 };
+                        let (nx, ny) = (dy * sgn, -dx * sgn);
+                        let w = 1.0 - t / AV_T;
+                        lx += nx * w; ly += ny * w;
+                    }
+                    // 줄 서기: 앞에 있고 (우선권이 있고) 가까우면 그 부대의 진행 속도에 맞춘다. 간격이 0이면 정지
+                    let ahead = (dx * px + dy * py) / d;
+                    // (서 있는 부대는 줄 서서 기다릴 대상이 아니라 비켜 갈 장애물: 거의 닿았을 때만 멈춘다)
+                    let jspeed = (jvx * jvx + jvy * jvy).sqrt();
+                    if ahead > 0.6 && gap < 70.0 && jspeed > 0.25 * speed {
+                        let prio = goal_d[j] < goal_d[i] || (goal_d[j] == goal_d[i] && j < i);
+                        if prio {
+                            let lead = (jvx * dx + jvy * dy).max(0.0);
+                            let allowed = lead + gap.max(0.0) * 1.5;
+                            scale = scale.min((allowed / speed).clamp(0.0, 1.0));
+                        }
+                    }
+                }
+            } }
+            let (mut nx, mut ny) = (dx + lx * 0.9, dy + ly * 0.9);
+            let n = nx.hypot(ny);
+            if n > 1e-4 { nx /= n; ny /= n; } else { nx = dx; ny = dy; }
+            yielded[i] = scale < 0.7;
+            vel[i] = (nx * speed * scale * dt, ny * speed * scale * dt);
+        }
     }
 }
 
@@ -308,5 +399,69 @@ mod tests {
         assert!(x1 < x0 + 400.0, "교전하느라 목적지(3000)로 가지 못함: {x0} → {x1}");
         let part = |w: &World| (0..1000).filter(|&i| w.atk_done[i] > 0).count();
         assert!(part(&w) > part(&auto) + 100, "공격 명령은 병사를 더 많이 동원: 명령 {} vs 자동 전투 {}", part(&w), part(&auto));
+    }
+
+    /// 국소 회피: 마주 오는 아군 부대 둘이 서로 비켜 지나간다 (회피가 없으면 서로 파고든다)
+    #[test]
+    fn allied_units_head_on_sidestep_each_other() {
+        let run = |avoid: bool| {
+            let mut w = World::new(1);
+            w.spawn(20); w.roam = false; w.soldier_collision = false; w.local_avoid = avoid;
+            for i in 0..20 { w.set_faction(i, 0); }
+            // 서로 다른 천부장 그룹의 두 부대를 한 줄 위에 마주 세운다
+            let (ax, ay) = (w.units[0].dx, w.units[0].dy);
+            let (bx, by) = (w.units[10].dx, w.units[10].dy);
+            w.shift_units(10, 11, ax - bx + 400.0, ay - by, true);
+            let (bx, by) = (w.units[10].dx, w.units[10].dy);
+            w.order_move(0, bx, by);
+            w.order_move(10, ax, ay);
+            let mut min_d = f32::MAX;
+            for _ in 0..(60 * 8) {
+                w.update(1.0 / 60.0);
+                min_d = min_d.min((w.units[0].dx - w.units[10].dx).hypot(w.units[0].dy - w.units[10].dy));
+            }
+            (min_d, w.units[0].dx - ax, w.units[10].dx - bx)
+        };
+        let (on, a_dx, b_dx) = run(true);
+        let (off, _, _) = run(false);
+        assert!(on > off + 8.0, "회피가 있으면 더 멀리서 지나감: 회피 {on:.1} / 없음 {off:.1}");
+        assert!(a_dx > 300.0 && b_dx < -300.0, "둘 다 진행은 계속함 ({a_dx}, {b_dx})");
+    }
+
+    /// 좁은 틈 앞에서 줄을 서서 차례로 지나간다: 서로 파고들어 한 덩어리로 겹치지 않고, 명령을 포기하지 않고 전원 통과한다
+    #[test]
+    fn units_queue_at_a_gap_and_all_get_through() {
+        use crate::terrain::KIND_LARGE;
+        let mut w = World::new(1);
+        w.spawn(10); w.roam = false; w.soldier_collision = false;
+        for i in 0..10 { w.set_faction(i, 0); }
+        let (x, y) = (w.units[0].dx, w.units[0].dy);
+        w.terrain.paint_rect(x + 500.0, y - 3000.0, x + 560.0, y + 40.0, KIND_LARGE);
+        w.terrain.paint_rect(x + 500.0, y + 170.0, x + 560.0, y + 4000.0, KIND_LARGE);   // 130px 틈
+        w.terrain.rebuild();
+        for i in 0..10 { w.order_move(i, x + 1000.0, y + 20.0 + i as f32 * 28.0); }
+        let mut min_d = f32::MAX;
+        for _ in 0..(60 * 60) {
+            w.update(1.0 / 60.0);
+            for i in 0..10 { for j in i + 1..10 {
+                min_d = min_d.min((w.units[i].dx - w.units[j].dx).hypot(w.units[i].dy - w.units[j].dy));
+            } }
+        }
+        let through = (0..10).filter(|&i| w.units[i].dx > x + 600.0).count();
+        assert_eq!(through, 10, "전원 틈 통과 (통과 {through}/10)");
+        assert!(min_d > 20.0, "한 점에 겹치지 않음 (최소 거리 {min_d})");
+    }
+
+    #[test]
+    fn avoidance_cost_with_many_moving_units() {
+        let mut w = World::new(1);
+        w.spawn(3000); w.roam = false; w.soldier_collision = false; w.attack = false; w.targeting = false;
+        for i in 0..3000 { let (x, y) = (w.units[i].dx, w.units[i].dy); w.order_move(i, x + 600.0, y + 300.0); }
+        for avoid in [false, true] {
+            w.local_avoid = avoid;
+            let s = std::time::Instant::now();
+            for _ in 0..20 { w.update(1.0 / 60.0); }
+            println!("회피 {avoid}: 3000부대(30만) 이동 중 프레임 {:?}", s.elapsed() / 20);
+        }
     }
 }

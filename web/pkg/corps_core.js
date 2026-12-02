@@ -143,6 +143,13 @@ export class Core {
         wasm.core_follow_step(this.__wbg_ptr, dt);
     }
     /**
+     * @returns {boolean}
+     */
+    local_avoid() {
+        const ret = wasm.core_local_avoid(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * 명령 중인 단위: [level, 중심x, 중심y, 목적지x, 목적지y, 공격(1/0)] 반복
      * @returns {Float32Array}
      */
@@ -221,7 +228,6 @@ export class Core {
         wasm.core_set_cohesion(this.__wbg_ptr, v);
     }
     /**
-     * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
      * @param {boolean} v
      */
     set_use_flow(v) {
@@ -391,6 +397,14 @@ export class Core {
      */
     order_move_node(level, idx, x, y) {
         wasm.core_order_move_node(this.__wbg_ptr, level, idx, x, y);
+    }
+    /**
+     * 흐름장 길찾기 on/off (기본 켜짐). 끄면 이동 명령은 직선으로 가다 장애물에 막힘
+     * 부대 사이 국소 회피 on/off (기본 켜짐)
+     * @param {boolean} v
+     */
+    set_local_avoid(v) {
+        wasm.core_set_local_avoid(this.__wbg_ptr, v);
     }
     /**
      * 접근 시 걷는 대신 달려감 (기본 꺼짐)

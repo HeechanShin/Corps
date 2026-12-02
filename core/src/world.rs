@@ -138,6 +138,9 @@ pub struct World {
     /// 흐름장 길찾기 (지형이 있을 때 이동 명령이 장애물을 돌아가게). 끄면 직선
     pub pathing: crate::path::Pather,
     pub use_flow: bool,
+    /// 부대 사이 국소 회피 (아군끼리 예측 충돌 시 비켜 가고, 앞 부대가 막히면 속도를 맞춰 줄을 섬). 기본 켜짐
+    pub local_avoid: bool,
+    pub(crate) yielded: Vec<bool>,
     pub forms: Vec<Formation>,
     rng: Rng,
     pub roam: bool,
@@ -254,6 +257,8 @@ impl World {
             terrain: crate::terrain::Terrain::new(1024, 1024),
             pathing: crate::path::Pather::default(),
             use_flow: true,
+            local_avoid: true,
+            yielded: Vec::new(),
             forms: formations(),
             rng: Rng::new(seed),
             roam: true,

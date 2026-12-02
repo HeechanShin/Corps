@@ -31,6 +31,7 @@ export const core_formation_slots: (a: number, b: number) => [number, number];
 export const core_group_circle: (a: number, b: number, c: number) => [number, number];
 export const core_hp_summary: (a: number) => [number, number];
 export const core_hull_gap: (a: number, b: number, c: number, d: number) => number;
+export const core_local_avoid: (a: number) => number;
 export const core_new: (a: number) => number;
 export const core_noise: (a: number) => number;
 export const core_noise_table_ptr: (a: number) => number;
@@ -59,6 +60,7 @@ export const core_set_default_stats: (a: number, b: number, c: number, d: number
 export const core_set_enemy_commander_collision: (a: number, b: number) => void;
 export const core_set_faction: (a: number, b: number, c: number) => void;
 export const core_set_intent_weights: (a: number, b: number, c: number, d: number) => void;
+export const core_set_local_avoid: (a: number, b: number) => void;
 export const core_set_noise: (a: number, b: number) => void;
 export const core_set_range: (a: number, b: number, c: number, d: number) => void;
 export const core_set_roam: (a: number, b: number) => void;
