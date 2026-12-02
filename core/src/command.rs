@@ -52,7 +52,7 @@ impl World {
     /// 독립 명령: 상위 단위의 명령 의도를 따르지 않고 이 명령만 따른다 (후퇴·교대)
     pub fn order_solo(&mut self, level: usize, idx: usize, x: f32, y: f32, attack: bool) {
         self.issue_order(level, idx, x, y, attack);
-        if let Some(o) = self.orders.get_mut(level).and_then(|v| v.get_mut(idx)) { if o.active { o.solo = true; } }
+        if let Some(o) = self.orders.get_mut(level).and_then(|v| v.get_mut(idx)) { if o.active { o.solo = true; o.precise = true; } }
         self.sync_orders();
     }
 
@@ -72,7 +72,7 @@ impl World {
         let (a, b) = self.node_range(level, idx);
         if a >= b { return; }
         let Some((cx, cy)) = self.group_center(a, b) else { return };
-        self.orders[level][idx] = Order { active: true, attack, solo: false, gx: x, gy: y, prev: f32::MAX, stuck: 0.0 };
+        self.orders[level][idx] = Order { active: true, attack, solo: false, precise: false, gx: x, gy: y, prev: f32::MAX, stuck: 0.0 };
         match level {
             0 => self.units[idx].detached = true,       // 직접 명령한 부대는 지휘관 쪽으로 끌어당기지 않음
             1 => self.g1_detached[idx] = true,
@@ -272,6 +272,18 @@ const AV_T: f32 = 1.2;
 const AV_CELL: f32 = 200.0;   // 탐색 범위(look≈164)보다 커야 어느 방향이든 look 안의 이웃을 빠짐없이 본다 (작으면 칸 안 위치에 따라 앞·뒤 탐색 거리가 달라져 좌우 편향)
 
 impl World {
+    /// 부대 i 에서 radius 안에 적 부대가 있는가 (회피용 격자 사용: 칸 200px)
+    fn enemy_within(&self, i: usize, radius: f32, grid: &std::collections::HashMap<(i32, i32), Vec<u32>>) -> bool {
+        let u = &self.units[i];
+        let (cx, cy) = ((u.dx / AV_CELL).floor() as i32, (u.dy / AV_CELL).floor() as i32);
+        let n = (radius / AV_CELL).ceil() as i32;
+        for gy in cy - n..=cy + n { for gx in cx - n..=cx + n {
+            let Some(cell) = grid.get(&(gx, gy)) else { continue };
+            for &j in cell { let j = j as usize; if self.units[j].faction != u.faction && (self.units[j].dx - u.dx).hypot(self.units[j].dy - u.dy) < radius { return true; } }
+        } }
+        false
+    }
+
     /// 국소 회피 (아군 부대끼리). vel = 부대별 이번 프레임 이동량(px/프레임). 방향을 비껴 틀고, 앞 부대가 느리면 속도를 맞춘다.
     /// 양보는 목적지까지 남은 거리가 먼 쪽이 한다 (앞서 가는 쪽이 우선). 멈춰 선 부대는 장애물처럼 비켜 간다.
     /// yielded[i] = 이번 프레임 앞 부대 때문에 느려졌는가 (대기 중이라 명령 포기 판정에서 제외하기 위함)
@@ -295,6 +307,12 @@ impl World {
             let speed = (ox * ox + oy * oy).sqrt() * inv;
             if speed < 1e-3 || self.unit_alive[i] == 0 { continue; }
             if self.targets.unit.get(i).map_or(false, |t| *t >= 0) { continue; }   // 교전 중인 부대는 회피하지 않는다 (회피는 행군 중 교통 정리용)
+            // 정밀 배치 명령(전열 배치, 교대, 후퇴)을 수행 중인 부대는 회피하지 않는다: 회피의 옆걸음·감속이 자리 도착을 막아
+            // 배치가 흐트러진 채 끝나면(자리에 못 서고 명령을 포기) 이후 전투가 끝나지 않는 일이 잦았다 (24판 기준 종결 실패 20→6)
+            if self.orders[0][i].active && self.orders[0][i].precise { continue; }
+            // 전투 지역(적 부대가 1200px 안)에서는 회피하지 않는다: 회피는 아군끼리의 행군 교통 정리용이고, 교전·추격 구간에서는
+            // 옆걸음과 줄 서기가 접촉을 늦춰 전투가 끝나지 않았다 (28판 기준 종결 실패 23→1, 회피를 끈 경우와 같음)
+            if self.enemy_within(i, 1200.0, &grid) { continue; }
             let (dx, dy) = (ox * inv / speed, oy * inv / speed);
             let (vx, vy) = (dx * speed, dy * speed);
             let (ui, fi) = (&self.units[i], self.units[i].faction);

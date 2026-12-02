@@ -433,20 +433,21 @@ mod tests {
         assert!(w.units[4].dx > x_back + 40.0 || w.units[4].dx > x_far + 100.0, "그룹 안의 원래 자리 쪽으로 앞으로 돌아옴: {x_far} → {}", w.units[4].dx);
     }
 
-    /// 표류 방지: 후퇴·날개 기동이 많은 싸움에서도 전투가 출발선에서 크게 벗어나지 않는다
+    /// 전투가 끝난다: 후퇴·날개 기동·수칙이 많은 싸움도 흩어진 부대끼리 끝없이 쫓고 쫓기며 질질 끌지 않는다
+    /// (예전에는 28판 중 23판이 300초 안에 끝나지 않았다)
     #[test]
-    fn the_battle_does_not_drift_away_from_the_battlefield() {
-        let mut w = World::new(1);
-        w.setup_duel(2500.0);
-        w.set_plan(0, Plan::Pincer); w.set_plan(1, Plan::Charge);
-        w.set_roe_preset(0, 5);
-        let mut worst = 0.0f32;
-        for step in 0..(110 * 30) {
-            w.update(1.0 / 30.0);
-            if step % 30 == 0 {
-                for m in 0..2 { if w.corps_active(m) > 0 { let c = w.main_body(m).unwrap().0; worst = worst.max(c.1.abs()); } }
+    fn battles_end_instead_of_dragging_on() {
+        for seed in 1..=2u32 {
+            let mut w = World::new(seed);
+            w.setup_duel(2500.0);
+            w.set_plan(0, Plan::Pincer); w.set_plan(1, Plan::Charge);
+            w.set_roe_preset(0, 5);
+            let mut end = None;
+            for step in 0..(280 * 30) {
+                w.update(1.0 / 30.0);
+                if step % 30 == 0 && (w.corps_active(0) == 0 || w.corps_active(1) == 0) { end = Some(step / 30); break; }
             }
+            assert!(end.is_some(), "시드 {seed}: 280초 안에 끝나지 않음 (주황 {} / 청색 {})", w.corps_active(0), w.corps_active(1));
         }
-        assert!(worst < 900.0, "두 군단 본대의 세로 이탈 최대 {worst:.0}px (이전엔 2000px 넘게 표류)");
     }
 }

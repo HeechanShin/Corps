@@ -159,6 +159,7 @@ impl World {
                 let dep = ((G1 as f32 - 1.0) / 2.0 - j as f32) * sd;   // j=0 이 맨 앞
                 let (x, y) = (oc.0 + px * lat + u.0 * dep, oc.1 + py * lat + u.1 * dep);
                 self.order_move(ui, x, y);
+                self.orders[0][ui].precise = true;   // 배치 중에는 회피로 밀리지 않고 자리에 정확히 선다
                 self.apply_formation(ui, FORM_LINE, face);
             }
         }
@@ -368,6 +369,8 @@ mod tests {
         w.set_retreat_ratio(0, 0.5);
         run(&mut w, 22.0);   // 전열 배치가 끝나고 돌진이 시작될 때까지
         for u in 0..10 { for s in 0..75 { w.hp[u * 100 + s] = 0.0; } w.unit_alive[u] = 25; w.pack_dirty[u] = true; }   // 천부장 그룹 0 의 전력을 25% 로
+        for _ in 0..(40 * 30) { w.update(1.0 / 30.0); if w.retired_g1[0] { break; } }   // 교전에 들어가 후퇴가 발동할 때까지 (적과 닿아야 후퇴한다)
+        assert!(w.retired_g1[0], "후퇴 발동");
         let x0 = { let (a, b) = w.node_range(1, 0); w.group_center(a, b).unwrap().0 };
         run(&mut w, 6.0);
         let x1 = { let (a, b) = w.node_range(1, 0); w.group_center(a, b).unwrap().0 };

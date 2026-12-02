@@ -87,12 +87,14 @@ pub struct Order {
     pub attack: bool,
     /// 독립 행동: 이 명령을 받은 단위는 상위 단위(천부장·만부장)의 명령 의도를 따르지 않는다 (후퇴·교대처럼 상관의 공격 의도를 거슬러야 할 때)
     pub solo: bool,
+    /// 정밀 배치: 이 명령을 수행하는 동안 국소 회피(옆걸음·감속)를 받지 않는다 (전열 배치·교대·후퇴처럼 정해진 자리에 정확히 서야 하는 기동)
+    pub precise: bool,
     pub gx: f32,
     pub gy: f32,
     pub(crate) prev: f32,   // 직전 프레임의 목적지까지 거리 (진전 판정용)
     pub(crate) stuck: f32,  // 진전이 거의 없는 누적 시간
 }
-impl Default for Order { fn default() -> Self { Order { active: false, attack: false, solo: false, gx: 0.0, gy: 0.0, prev: f32::MAX, stuck: 0.0 } } }
+impl Default for Order { fn default() -> Self { Order { active: false, attack: false, solo: false, precise: false, gx: 0.0, gy: 0.0, prev: f32::MAX, stuck: 0.0 } } }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Group {
