@@ -183,6 +183,28 @@ mod tests {
         }
     }
 
+    /// 낙오 병사 시나리오: 한 병사가 자기 군단(만부장 그룹 0)에서 천 단위로 멀리 떨어져 적 군단(그룹 1) 한가운데로 들어가 있다.
+    /// 상위(천부장·만부장) 원이 이 병사까지 감싸므로 건너뛰기에 걸리지 않고, 전수 검사와 똑같이 잡혀야 한다.
+    #[test]
+    fn a_far_straggler_inside_enemy_lines_is_never_skipped() {
+        let mut w = World::new(1);
+        w.spawn(200);          // 만부장 그룹 2개 (부대 0~99 / 100~199), 서로 1000px 떨어져 있음
+        w.roam = false;
+        for i in 0..200 { w.set_faction(i, (i / 100) as u8); }
+        let gap = w.sx[150 * UNIT_SIZE] - w.sx[0];
+        assert!(gap > 500.0, "전제: 두 군단이 멀리 떨어져 있어야 함 ({gap})");
+        // 부대 5의 병사 하나를 부대 150(적 군단) 병사 바로 옆으로 보냄: 자기 부대에서 1000px 넘게 떨어진 낙오
+        let (a, b) = (5 * UNIT_SIZE + 7, 150 * UNIT_SIZE + 42);
+        w.sx[a] = w.sx[b] + 0.3; w.sy[a] = w.sy[b] + 0.3;   // 이웃 병사(간격 2.2)와는 닿지 않게 대각선으로 살짝
+        let truth = overlaps_bruteforce(&w);
+        assert_eq!(truth, 1, "전제: 적군 겹침은 이 한 쌍뿐");
+        let mut c = SoldierCollider::default();
+        assert_eq!(c.run(&mut w, false), 1, "낙오 병사의 접촉을 놓침");
+        // 밀어내기까지 적용하면 실제로 떨어져야 함
+        for _ in 0..20 { c.run(&mut w, true); }
+        assert!((w.sx[b] - w.sx[a]).hypot(w.sy[b] - w.sy[a]) >= 2.0 * SOLDIER_R * 0.99);
+    }
+
     #[test]
     fn enemies_get_pushed_apart_but_allies_are_left_alone() {
         // 적군: 전열이 맞닿은 상태에서 반복 적용 → 겹침이 사라진다
