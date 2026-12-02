@@ -133,6 +133,8 @@ pub struct World {
     pub intent_w: [f32; 3],
     /// 천부장 단위 명령을 받아 만부장 응집력에서 풀려난 천부장 그룹
     pub g1_detached: Vec<bool>,
+    /// 위계별 지형 (장애물·속도 지형)
+    pub terrain: crate::terrain::Terrain,
     pub forms: Vec<Formation>,
     rng: Rng,
     pub roam: bool,
@@ -246,6 +248,7 @@ impl World {
             orders: [Vec::new(), Vec::new(), Vec::new()],
             intent_w: [0.4, 0.6, 1.0],
             g1_detached: Vec::new(),
+            terrain: crate::terrain::Terrain::new(1024, 1024),
             forms: formations(),
             rng: Rng::new(seed),
             roam: true,
@@ -689,6 +692,7 @@ impl World {
             u.cy += (u.dy - u.cy) * k;
         }
         self.collide(dt);
+        self.terrain_units();
         self.follow_soldiers(dt);
         if self.soldier_approach { self.approach_soldiers(dt); }
         // 적군 병사끼리 충돌 (병사가 슬롯을 쫓아 움직인 뒤 겹친 적군 쌍을 밀어냄)
@@ -697,6 +701,7 @@ impl World {
             c.run(self, true);
             self.collider = c;
         }
+        self.terrain_soldiers();
         // 자동공격 타겟 설정 (충돌 단계에서 계산한 외곽 원을 재사용)
         self.frame += 1;
         if self.targeting && self.frame % self.target_interval.max(1) as u64 == 0 { self.update_targets_with(self.soldier_collision); }

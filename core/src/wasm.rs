@@ -112,6 +112,18 @@ impl Core {
     pub fn set_intent_weights(&mut self, w0: f32, w1: f32, w2: f32) { self.w.intent_w = [w0, w1, w2]; }
     /// 명령 중인 단위: [level, 중심x, 중심y, 목적지x, 목적지y, 공격(1/0)] 반복
     pub fn order_lines(&self) -> Vec<f32> { self.w.order_lines() }
+    // ----- 지형 (위계별 LOD): 종류 0 평지 1 진흙(×0.7) 2 늪(×0.4) 3 작은 장애물 4 중간 장애물 5 큰 장애물 -----
+    pub fn terrain_demo(&mut self, seed: u32) { self.w.terrain.demo(seed); }
+    pub fn terrain_clear(&mut self) { self.w.terrain.clear(); }
+    pub fn terrain_paint_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, kind: u8) { self.w.terrain.paint_rect(x0, y0, x1, y1, kind); }
+    pub fn terrain_paint_circle(&mut self, x: f32, y: f32, r: f32, kind: u8) { self.w.terrain.paint_circle(x, y, r, kind); }
+    /// 칠한 뒤 한 번 호출 (위계별 통행 마스크 다시 만듦)
+    pub fn terrain_rebuild(&mut self) { self.w.terrain.rebuild(); }
+    pub fn terrain_version(&self) -> u32 { self.w.terrain.version }
+    pub fn terrain_active(&self) -> bool { self.w.terrain.active }
+    /// 렌더용 이미지 [너비, 높이, 칸 크기] / RGBA. level 0 = 전부(8px), 2 = 중간 이상(32px), 3 = 큰 것만(64px)
+    pub fn terrain_image_info(&self, level: usize) -> Vec<f32> { let (w, h, cs, _) = self.w.terrain.image(level); vec![w as f32, h as f32, cs] }
+    pub fn terrain_image(&self, level: usize) -> Vec<u8> { self.w.terrain.image(level).3 }
     pub fn order_move_group(&mut self, a: usize, b: usize, x: f32, y: f32) { self.w.order_move_group(a, b, x, y); }
     pub fn attack_move_group(&mut self, a: usize, b: usize, x: f32, y: f32) { self.w.attack_move_group(a, b, x, y); }
     /// 그룹 외곽 원 [x, y, r] (level 1=천부장 그룹, 2=군단). 없으면 빈 배열

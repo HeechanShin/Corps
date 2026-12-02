@@ -45,6 +45,7 @@ export class Core {
    * 디버그 선: level 1~3 의 [x0,y0,x1,y1,...] (자기 원 중심 → 타겟 원 중심)
    */
   target_lines(level: number): Float32Array;
+  terrain_demo(seed: number): void;
   /**
    * 지금까지 일어난 공격 횟수
    */
@@ -65,11 +66,14 @@ export class Core {
    * 타겟이 있는 개체 수 [병사, 백부장, 천부장, 만부장]
    */
   target_counts(): Uint32Array;
+  terrain_clear(): void;
+  terrain_image(level: number): Uint8Array;
   set_time_scale(v: number): void;
   /**
    * 부대(100명) 전체 업그레이드
    */
   set_unit_stats(unit: number, hp: number, attack: number, interval: number): void;
+  terrain_active(): boolean;
   apply_formation(ui: number, form: number): void;
   formation_count(): number;
   formation_slots(k: number): Float32Array;
@@ -83,6 +87,11 @@ export class Core {
    * 접근 시 걷는 대신 달려감 (기본 꺼짐)
    */
   set_soldier_run(v: boolean): void;
+  /**
+   * 칠한 뒤 한 번 호출 (위계별 통행 마스크 다시 만듦)
+   */
+  terrain_rebuild(): void;
+  terrain_version(): number;
   unit_attack_cmd(ui: number): boolean;
   attack_move_node(level: number, idx: number, x: number, y: number): void;
   clear_all_orders(): void;
@@ -114,6 +123,11 @@ export class Core {
    */
   set_target_release(v: number): void;
   /**
+   * 렌더용 이미지 [너비, 높이, 칸 크기] / RGBA. level 0 = 전부(8px), 2 = 중간 이상(32px), 3 = 큰 것만(64px)
+   */
+  terrain_image_info(level: number): Float32Array;
+  terrain_paint_rect(x0: number, y0: number, x1: number, y1: number, kind: number): void;
+  /**
    * 부대에서 지금까지 한 번이라도 공격에 성공한 병사 수
    */
   attack_participants(ui: number): number;
@@ -130,6 +144,7 @@ export class Core {
    * 타겟이 있는 병사가 타겟 병사 쪽으로 걸어감 (슬롯에서 일정 거리까지). 기본 꺼짐
    */
   set_soldier_approach(v: boolean): void;
+  terrain_paint_circle(x: number, y: number, r: number, kind: number): void;
   /**
    * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수
    */
@@ -293,6 +308,15 @@ export interface InitOutput {
   readonly core_target_counts: (a: number) => [number, number];
   readonly core_target_lines: (a: number, b: number) => [number, number];
   readonly core_target_of: (a: number, b: number, c: number) => number;
+  readonly core_terrain_active: (a: number) => number;
+  readonly core_terrain_clear: (a: number) => void;
+  readonly core_terrain_demo: (a: number, b: number) => void;
+  readonly core_terrain_image: (a: number, b: number) => [number, number];
+  readonly core_terrain_image_info: (a: number, b: number) => [number, number];
+  readonly core_terrain_paint_circle: (a: number, b: number, c: number, d: number, e: number) => void;
+  readonly core_terrain_paint_rect: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+  readonly core_terrain_rebuild: (a: number) => void;
+  readonly core_terrain_version: (a: number) => number;
   readonly core_tx_ptr: (a: number) => number;
   readonly core_ty_ptr: (a: number) => number;
   readonly core_unit_alive: (a: number, b: number) => number;

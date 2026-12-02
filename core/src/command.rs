@@ -193,7 +193,7 @@ impl World {
                 sw += w[lvl];
             }
             if sw > 0.0 && (sx != 0.0 || sy != 0.0) {
-                let k = max_step / sw;
+                let k = max_step / sw * self.terrain.speed_at(self.units[i].dx, self.units[i].dy);   // 진흙·늪에서는 느려짐
                 self.shift_units(i, i + 1, sx * k, sy * k, false);
             }
         }

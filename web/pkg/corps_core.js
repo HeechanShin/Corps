@@ -232,6 +232,12 @@ export class Core {
         return v1;
     }
     /**
+     * @param {number} seed
+     */
+    terrain_demo(seed) {
+        wasm.core_terrain_demo(this.__wbg_ptr, seed);
+    }
+    /**
      * 지금까지 일어난 공격 횟수
      * @returns {number}
      */
@@ -293,6 +299,19 @@ export class Core {
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
     }
+    terrain_clear() {
+        wasm.core_terrain_clear(this.__wbg_ptr);
+    }
+    /**
+     * @param {number} level
+     * @returns {Uint8Array}
+     */
+    terrain_image(level) {
+        const ret = wasm.core_terrain_image(this.__wbg_ptr, level);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
     /**
      * @param {number} v
      */
@@ -308,6 +327,13 @@ export class Core {
      */
     set_unit_stats(unit, hp, attack, interval) {
         wasm.core_set_unit_stats(this.__wbg_ptr, unit, hp, attack, interval);
+    }
+    /**
+     * @returns {boolean}
+     */
+    terrain_active() {
+        const ret = wasm.core_terrain_active(this.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * @param {number} ui
@@ -357,6 +383,19 @@ export class Core {
      */
     set_soldier_run(v) {
         wasm.core_set_soldier_run(this.__wbg_ptr, v);
+    }
+    /**
+     * 칠한 뒤 한 번 호출 (위계별 통행 마스크 다시 만듦)
+     */
+    terrain_rebuild() {
+        wasm.core_terrain_rebuild(this.__wbg_ptr);
+    }
+    /**
+     * @returns {number}
+     */
+    terrain_version() {
+        const ret = wasm.core_terrain_version(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * @param {number} ui
@@ -493,6 +532,27 @@ export class Core {
         wasm.core_set_target_release(this.__wbg_ptr, v);
     }
     /**
+     * 렌더용 이미지 [너비, 높이, 칸 크기] / RGBA. level 0 = 전부(8px), 2 = 중간 이상(32px), 3 = 큰 것만(64px)
+     * @param {number} level
+     * @returns {Float32Array}
+     */
+    terrain_image_info(level) {
+        const ret = wasm.core_terrain_image_info(this.__wbg_ptr, level);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @param {number} x0
+     * @param {number} y0
+     * @param {number} x1
+     * @param {number} y1
+     * @param {number} kind
+     */
+    terrain_paint_rect(x0, y0, x1, y1, kind) {
+        wasm.core_terrain_paint_rect(this.__wbg_ptr, x0, y0, x1, y1, kind);
+    }
+    /**
      * 부대에서 지금까지 한 번이라도 공격에 성공한 병사 수
      * @param {number} ui
      * @returns {number}
@@ -522,6 +582,15 @@ export class Core {
      */
     set_soldier_approach(v) {
         wasm.core_set_soldier_approach(this.__wbg_ptr, v);
+    }
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} r
+     * @param {number} kind
+     */
+    terrain_paint_circle(x, y, r, kind) {
+        wasm.core_terrain_paint_circle(this.__wbg_ptr, x, y, r, kind);
     }
     /**
      * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수

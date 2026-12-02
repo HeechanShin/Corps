@@ -8,6 +8,7 @@ pub mod raster;
 pub mod pack;
 pub mod rng;
 pub mod target;
+pub mod terrain;
 pub mod world;
 
 #[cfg(feature = "wasm")]
