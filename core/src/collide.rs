@@ -172,6 +172,7 @@ mod tests {
         let mut w = World::new(1);
         w.spawn(n_units);
         w.roam = false;
+        w.soldier_approach = false;   // 충돌 테스트는 접근 없이 슬롯 위치에서 본다
         for i in 0..n_units { w.set_faction(i, (i % 2) as u8); }
         w
     }

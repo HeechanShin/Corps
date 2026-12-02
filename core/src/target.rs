@@ -11,9 +11,9 @@ use crate::world::{World, G1, G2, SPEED_G1, SPEED_G2, SPEED_UNIT};
 
 /// 기본 자동공격 범위: 병사, 백부장, 천부장, 만부장
 pub const DEFAULT_RANGE: [f32; 4] = [10.0, 40.0, 150.0, 500.0];
-/// 병사 자동 접근 속도(px/초)와, 슬롯에서 벗어날 수 있는 최대 거리 (월드 단위).
-/// 병사는 슬롯으로 돌아가려는 힘(기본 약 36px/s + 거리 비례)이 있으므로, 이보다 빠르게 걸어야 앞으로 나간다.
-pub const SOLDIER_APPROACH_SPEED: f32 = 80.0;
+/// 병사 접근: 걷는 속도 / 달리는 속도(px/초)와, 슬롯에서 벗어날 수 있는 최대 거리 (월드 단위).
+pub const SOLDIER_WALK_SPEED: f32 = 40.0;
+pub const SOLDIER_RUN_SPEED: f32 = 120.0;
 pub const SOLDIER_LEASH: f32 = 8.0;
 pub const LEVEL_NAMES: [&str; 4] = ["병사", "백부장", "천부장", "만부장"];
 
@@ -223,24 +223,31 @@ impl World {
         }
     }
 
-    /// 병사 자동 접근: 타겟 병사가 있는 병사가 그쪽으로 걸어간다 (타겟이 없으면 가만히 있고 슬롯으로 돌아옴).
-    /// 슬롯에서 SOLDIER_LEASH 이상 벗어나 있으면 더 나가지 않고, 병사 원이 맞닿으면 멈춘다. 공격은 아직 없음.
+    /// 병사 자동 접근 (기본 켜짐, **걷는** 속도): 타겟 병사가 있는 병사의 접근 오프셋(슬롯에서 타겟 쪽으로 옮긴 만큼)을
+    /// 걷는 속도로 키워 가고(최대 SOLDIER_LEASH), follow 가 슬롯+오프셋을 쫓아 걸어간다.
+    /// `soldier_run` 이 켜지면 달리는 속도로 키운다. 타겟이 없으면 같은 속도로 오프셋을 0 으로 줄여 슬롯으로 복귀.
+    /// 병사 원이 맞닿으면 오프셋을 더 키우지 않는다. 공격은 별개(combat).
     pub(crate) fn approach_soldiers(&mut self, dt: f32) {
         let n = self.soldier_count();
-        if self.targets.soldier.len() != n { return; }
-        let step = SOLDIER_APPROACH_SPEED * dt;
+        if self.targets.soldier.len() != n || self.apx.len() != n { return; }
+        let step = (if self.soldier_run { SOLDIER_RUN_SPEED } else { SOLDIER_WALK_SPEED }) * dt;
         for a in 0..n {
+            let (mut ox, mut oy) = (self.apx[a], self.apy[a]);
             let t = self.targets.soldier[a];
-            if t < 0 { continue; }
-            let b = t as usize;
-            let (ox, oy) = (self.sx[a] - self.tx[a], self.sy[a] - self.ty[a]);
-            if ox * ox + oy * oy >= SOLDIER_LEASH * SOLDIER_LEASH { continue; }   // 슬롯에서 충분히 나왔음
-            let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
-            let d = dx.hypot(dy);
-            let g = d - 2.0 * SOLDIER_R;                                           // 병사 원 사이 간격
-            if g <= 0.0 || d < 1e-4 { continue; }                                  // 이미 맞닿음
-            let m = step.min(g) / d;
-            self.sx[a] += dx * m; self.sy[a] += dy * m;
+            if t >= 0 {
+                let b = t as usize;
+                let (dx, dy) = (self.sx[b] - self.sx[a], self.sy[b] - self.sy[a]);
+                let d = dx.hypot(dy);
+                if d - 2.0 * SOLDIER_R > 0.0 && d > 1e-4 {                      // 아직 안 맞닿았으면 타겟 쪽으로
+                    ox += dx / d * step; oy += dy / d * step;
+                    let len = ox.hypot(oy);
+                    if len > SOLDIER_LEASH { ox *= SOLDIER_LEASH / len; oy *= SOLDIER_LEASH / len; }
+                }
+            } else {
+                let len = ox.hypot(oy);
+                if len > 0.0 { let k = (step / len).min(1.0); ox -= ox * k; oy -= oy * k; }   // 슬롯으로 복귀
+            }
+            self.apx[a] = ox; self.apy[a] = oy;
         }
     }
 
@@ -416,17 +423,18 @@ mod tests {
         assert_eq!(w.target(3, 0), None, "해제");
     }
 
-    /// 병사 접근 플래그: 기본 꺼짐. 켜면 타겟이 있는 병사가 타겟 쪽으로 슬롯에서 LEASH 이내로만 걸어간다
+    /// 병사 접근: 기본 켜짐(걷기), 달리기는 기본 꺼짐. 슬롯에서 LEASH 까지만 나가고, 타겟을 잃으면 복귀
     #[test]
-    fn soldier_approach_is_off_by_default_and_leashed_when_on() {
+    fn soldier_approach_is_on_by_default_walks_and_is_leashed() {
         let w0 = World::new(1);
-        assert!(!w0.soldier_approach && !w0.auto_approach, "두 접근 기능 모두 기본 꺼짐");
-        // 병사 a(부대 0) 와 b(부대 1)가 서로 타겟 범위 안: 거리 9 → 간격 7.2 ≤ 10. 모든 병사의 슬롯 = 현재 위치 (슬롯 추종으로는 안 움직임)
-        let run = |on: bool| {
+        assert!(w0.soldier_approach, "병사 접근은 기본 켜짐");
+        assert!(!w0.soldier_run && !w0.auto_approach, "달리기와 그룹 접근은 기본 꺼짐");
+        // 병사 a(부대 0) 와 b(부대 1)가 서로 타겟 범위 안: 거리 9 → 간격 7.2 ≤ 10. 슬롯 = 현재 위치
+        let run = |approach: bool| {
             let mut w = duel();
             w.sx[3] = 0.0; w.sy[3] = 0.0; w.sx[100] = 9.0; w.sy[100] = 0.0;
             for i in 0..200 { w.tx[i] = w.sx[i]; w.ty[i] = w.sy[i]; }
-            w.soldier_approach = on; w.soldier_collision = true;
+            w.soldier_approach = approach; w.soldier_collision = true;
             for _ in 0..180 { w.update(1.0 / 60.0); }
             ((w.sx[100] - w.sx[3]).hypot(w.sy[100] - w.sy[3]), w.target(0, 3))
         };
@@ -434,22 +442,41 @@ mod tests {
         let (d_on, _) = run(true);
         assert_eq!(t_off, Some(100), "전제: 서로 타겟이 정해져 있음");
         assert!((d_off - 9.0).abs() < 0.01, "꺼짐: 타겟이 있어도 움직이지 않음 ({d_off})");
-        assert!(d_on < 2.4 && d_on > 1.6, "켜짐: 병사 원이 맞닿을 때까지 다가가 멈춤 ({d_on})");
-        // 슬롯 이탈 한계: a 만 b 를 타겟으로 잡고(b 는 범위 3) 멀리 있는 b 쪽으로 걸어가도 슬롯에서 LEASH 근처까지만 나간다
+        assert!(d_on < 2.4 && d_on > 1.6, "켜짐: 병사 원이 맞닿을 때까지 걸어가 멈춤 ({d_on})");
+        // 슬롯 이탈 한계: a 만 b 를 타겟으로 잡고(b 는 범위 3) 멀리 있는 b 쪽으로 걸어가도 슬롯에서 LEASH 까지만 나간다
         let mut w = duel();
         w.sx[3] = 0.0; w.sy[3] = 0.0; w.sx[100] = 25.0; w.sy[100] = 0.0;
         for i in 0..200 { w.tx[i] = w.sx[i]; w.ty[i] = w.sy[i]; }
         w.set_range(0, 3, 30.0); w.set_range(0, 100, 3.0);
-        w.soldier_approach = true;
         for _ in 0..240 { w.update(1.0 / 60.0); }
         let out = (w.sx[3] - w.tx[3]).hypot(w.sy[3] - w.ty[3]);
-        assert!(out > 3.0 && out <= SOLDIER_LEASH + SOLDIER_APPROACH_SPEED / 60.0 + 0.1, "슬롯에서 나간 거리 {out} (한계 {SOLDIER_LEASH} + 한 걸음)");   // 한계 판정이 프레임 단위라 한 걸음만큼은 넘을 수 있음
+        assert!(out > 6.0 && out <= SOLDIER_LEASH + 0.05, "슬롯에서 나간 거리 {out} (한계 {SOLDIER_LEASH})");
         assert_eq!(w.target(0, 100), None);
         // 타겟이 사라지면(적이 멀어지면) 다시 슬롯으로 돌아온다
-        w.sx[100] = 500.0; w.tx[100] = 500.0;   // 적을 멀리 보냄 (슬롯도 같이: 안 그러면 슬롯으로 되돌아옴)
+        w.sx[100] = 500.0; w.tx[100] = 500.0;   // 슬롯도 같이 (안 그러면 슬롯으로 되돌아옴)
         for _ in 0..240 { w.update(1.0 / 60.0); }
         let back = (w.sx[3] - w.tx[3]).hypot(w.sy[3] - w.ty[3]);
         assert!(back < 0.5, "타겟을 잃으면 슬롯으로 복귀 ({back})");
+    }
+
+    /// 걷기 vs 달리기: 접근 오프셋이 자라는 속도가 걷기 40 / 달리기 120 px/s
+    #[test]
+    fn walking_is_slow_and_running_is_fast_and_off_by_default() {
+        let offset_after = |run: bool, secs: f32| {
+            let mut w = duel();
+            w.sx[3] = 0.0; w.sy[3] = 0.0; w.sx[100] = 25.0; w.sy[100] = 0.0;
+            for i in 0..200 { w.tx[i] = w.sx[i]; w.ty[i] = w.sy[i]; }
+            w.set_range(0, 3, 30.0); w.set_range(0, 100, 3.0);   // a 만 b 를 본다
+            w.soldier_run = run; w.soldier_collision = false;
+            w.target_interval = 1;   // 타겟을 매 프레임 갱신 (기본은 6프레임마다)
+            for _ in 0..(secs * 60.0) as usize { w.update(1.0 / 60.0); }
+            w.apx[3]
+        };
+        let (walk, run) = (offset_after(false, 0.1), offset_after(true, 0.1));
+        // 첫 프레임은 타겟이 정해지기 전이라 접근 5걸음: 걷기 5×(40/60)=3.3, 달리기는 5×2.0=10 → 한계 8
+        assert!(walk > 0.5 && walk < 4.0 + 0.1, "0.1초 걷기 오프셋 {walk}");
+        assert!(run > walk * 2.0, "달리기가 훨씬 빠름: 걷기 {walk} / 달리기 {run}");
+        assert!(offset_after(true, 0.5) <= SOLDIER_LEASH + 1e-4 && offset_after(false, 0.5) <= SOLDIER_LEASH + 1e-4);
     }
 
     /// 자동 접근: 두 군단이 서로를 타겟으로 잡고 다가가서 외곽 원이 맞닿으면 멈춘다. 꺼 두면 움직이지 않는다

@@ -1,4 +1,5 @@
-//! 공격 (병사 단위). 지금은 연출만: 체력·피해는 아직 없다.
+//! 공격 (병사 단위). 능력치(체력·공격력·공격속도)는 병사별 f32 배열이고, 공격이 맞으면 피해가 체력에서 빠진다.
+//! 체력이 0 이 되어도 아직 죽지는 않는다 (사망 처리는 다음 단계).
 //! 타겟(`targets.soldier`)이 접촉 거리(`attack_range`, 병사 원 사이 간격) 안이면 `attack_interval` 마다 공격한다.
 //!   - 공격한 병사: 타겟 방향으로 살짝 떨림
 //!   - 맞은 병사:   맞은 반대 방향(공격자로부터 멀어지는 쪽)으로 살짝 떨림
@@ -29,11 +30,55 @@ impl World {
             let d = dx.hypot(dy);
             if d < 1e-4 || d - 2.0 * SOLDIER_R > self.attack_range { continue; }
             let (ux, uy) = (dx / d, dy / d);
-            self.atk_cd[a] = self.attack_interval * self.sph[a];       // 병사마다 0.85~1.15배: 일제히 떨리지 않게
+            self.atk_cd[a] = self.atk_int[a];                          // 공격속도: 공격 간격(초). 병사별 값 (업그레이드로 변경 가능)
             self.shk_t[a] = 0.0; self.shk_x[a] = ux * AMP_ATTACK; self.shk_y[a] = uy * AMP_ATTACK;   // 공격: 타겟 방향
             self.shk_t[b] = 0.0; self.shk_x[b] = ux * AMP_HIT;    self.shk_y[b] = uy * AMP_HIT;      // 피격: 맞은 반대(공격자에서 멀어지는) 방향
             self.stat_attacks += 1;
+            // 피해: 공격자의 공격력만큼 체력이 줄어든다 (0 아래로는 내려가지 않음)
+            let dealt = self.atk_power[a].min(self.hp[b]);
+            self.hp[b] = (self.hp[b] - self.atk_power[a]).max(0.0);
+            self.stat_damage += dealt as f64;
         }
+    }
+
+    /// 전 병사의 능력치를 통일하고, 앞으로 생길 병사의 기본값도 바꾼다. 체력은 가득 채운다.
+    /// hp: 최대 체력, attack: 공격력, interval: 공격속도(공격 간격, 초. 작을수록 빠름)
+    pub fn set_default_stats(&mut self, hp: f32, attack: f32, interval: f32) {
+        self.default_hp = hp; self.default_attack = attack; self.attack_interval = interval;
+        for i in 0..self.hp.len() {
+            self.hp_max[i] = hp; self.hp[i] = hp; self.atk_power[i] = attack; self.atk_int[i] = interval;
+        }
+    }
+
+    /// 전 병사의 공격 간격만 바꾼다
+    pub fn set_attack_interval_all(&mut self, interval: f32) {
+        self.attack_interval = interval;
+        for v in self.atk_int.iter_mut() { *v = interval; }
+    }
+
+    /// 병사 한 명의 능력치를 바꾼다 (업그레이드용). 최대 체력이 변한 만큼 현재 체력도 같이 오르내린다 (0~새 최대 사이로 제한)
+    pub fn set_soldier_stats(&mut self, i: usize, hp_max: f32, attack: f32, interval: f32) {
+        if i >= self.hp.len() { return; }
+        let delta = hp_max - self.hp_max[i];
+        self.hp_max[i] = hp_max;
+        self.hp[i] = (self.hp[i] + delta).clamp(0.0, hp_max);
+        self.atk_power[i] = attack;
+        self.atk_int[i] = interval;
+    }
+
+    /// 부대(100명) 전체의 능력치를 바꾼다
+    pub fn set_unit_stats(&mut self, ui: usize, hp_max: f32, attack: f32, interval: f32) {
+        if ui >= self.units.len() { return; }
+        let first = self.units[ui].first;
+        for i in first..first + crate::formation::UNIT_SIZE { self.set_soldier_stats(i, hp_max, attack, interval); }
+    }
+
+    /// [평균 체력, 최소 체력, 체력이 0 인 병사 수]
+    pub fn hp_summary(&self) -> [f32; 3] {
+        if self.hp.is_empty() { return [0.0; 3]; }
+        let (mut sum, mut min, mut zero) = (0.0f64, f32::MAX, 0u32);
+        for &h in &self.hp { sum += h as f64; min = min.min(h); if h <= 0.0 { zero += 1; } }
+        [(sum / self.hp.len() as f64) as f32, min, zero as f32]
     }
 
     /// 떨림 오프셋 갱신 (공격 기능을 꺼도 진행 중인 떨림은 끝까지 재생)
@@ -64,6 +109,7 @@ mod tests {
     fn pair(gap_between: f32) -> World {
         let mut w = World::new(1);
         w.spawn(2); w.roam = false; w.soldier_collision = false; w.release_factor = 0.0;
+        w.soldier_approach = false;   // 이 테스트들은 공격 연출만 본다 (접근으로 위치가 바뀌지 않게)
         w.set_faction(0, 0); w.set_faction(1, 1);
         for i in 0..100 { w.sx[i] = 1000.0 + i as f32; w.sy[i] = 0.0; w.sx[100 + i] = -1000.0 - i as f32; w.sy[100 + i] = 0.0; }
         w.sx[3] = 0.0; w.sy[3] = 0.0; w.sx[100] = gap_between + 2.0 * SOLDIER_R; w.sy[100] = 0.0;
@@ -98,14 +144,62 @@ mod tests {
     #[test]
     fn shake_decays_to_zero_and_attacks_repeat_at_the_interval() {
         let mut w = pair(1.0);
-        w.attack_interval = 0.5;
+        w.set_attack_interval_all(0.5);
         for _ in 0..(60 * 3) { w.update(1.0 / 60.0); }
-        // 3초 동안 a 가 0.5초×(0.85~1.15) 간격으로 반복 공격: 대략 5~7회
-        assert!(w.stat_attacks >= 5 && w.stat_attacks <= 8, "공격 횟수 {}", w.stat_attacks);
+        // 3초 동안 a 가 0.5초 간격으로 반복 공격 (접촉 즉시 1회 + 6회): 6~7회
+        assert!(w.stat_attacks >= 6 && w.stat_attacks <= 7, "공격 횟수 {}", w.stat_attacks);
         // 공격을 끄고 떨림이 끝나면 오프셋이 0
         w.attack = false;
         for _ in 0..30 { w.update(1.0 / 60.0); }
         assert!(w.ox[3] == 0.0 && w.ox[100] == 0.0, "떨림이 끝나면 오프셋 0");
+    }
+
+    #[test]
+    fn default_stats_are_unified_hp10_attack1_interval06() {
+        let mut w = World::new(1);
+        w.spawn(3);
+        assert!(w.hp.iter().all(|v| *v == 10.0) && w.hp_max.iter().all(|v| *v == 10.0), "체력 10.0");
+        assert!(w.atk_power.iter().all(|v| *v == 1.0), "공격력 1.0");
+        assert!(w.atk_int.iter().all(|v| *v == 0.6), "공격속도(간격) 0.6");
+        assert_eq!(w.hp_summary(), [10.0, 10.0, 0.0]);
+        // 이후 생성되는 병사도 같은 기본값, 기본값을 바꾸면 이후/기존 모두 반영
+        w.spawn(1);
+        assert_eq!(w.hp.len(), 400);
+        w.set_default_stats(12.5, 1.5, 0.45);
+        w.spawn(1);
+        assert!(w.hp.iter().all(|v| *v == 12.5) && w.atk_power.iter().all(|v| *v == 1.5) && w.atk_int.iter().all(|v| *v == 0.45));
+    }
+
+    #[test]
+    fn hits_deal_attack_power_as_float_damage_and_hp_stops_at_zero() {
+        let mut w = pair(1.0);
+        for _ in 0..(60 * 2) { w.update(1.0 / 60.0); }
+        let n = w.stat_attacks as f32;
+        assert!(n >= 3.0, "전제: 2초 동안 여러 번 공격 ({n})");
+        assert!((w.hp[100] - (10.0 - n * 1.0)).abs() < 1e-4, "맞은 병사 체력 = 10 - 공격횟수×1.0 ({} / {n}회)", w.hp[100]);
+        assert_eq!(w.hp[3], 10.0, "공격자는 맞지 않음 (b 는 a 를 타겟으로 잡지 못함)");
+        assert!((w.stat_damage - n as f64).abs() < 1e-6);
+        for _ in 0..(60 * 10) { w.update(1.0 / 60.0); }
+        assert_eq!(w.hp[100], 0.0, "체력은 0 아래로 내려가지 않음 (아직 죽지는 않음)");
+        assert!((w.stat_damage - 10.0).abs() < 1e-6, "피해 합계는 실제로 깎인 체력만큼 ({})", w.stat_damage);
+        assert_eq!(w.hp_summary()[2], 1.0);
+    }
+
+    #[test]
+    fn stats_are_floats_and_can_be_upgraded_per_soldier_and_per_unit() {
+        let mut w = pair(1.0);
+        w.set_soldier_stats(3, 10.0, 2.5, 0.3);          // 공격자 업그레이드: 공격력 2.5, 간격 0.3
+        for _ in 0..60 { w.update(1.0 / 60.0); }
+        let n = w.stat_attacks as f32;
+        assert!(n >= 3.0, "간격 0.3 이면 1초에 3~4회 ({n})");
+        assert!((w.hp[100] - (10.0 - 2.5 * n)).abs() < 1e-4, "공격력 2.5 만큼씩 소수 피해 ({} / {n}회)", w.hp[100]);
+        // 부대 단위 업그레이드: 부대 1 의 최대 체력 10 → 20 (현재 체력도 같은 만큼 오름), 한 번 더 내려도 최대 이내
+        let before = w.hp[101];
+        w.set_unit_stats(1, 20.0, 1.0, 0.6);
+        assert_eq!(w.hp_max[101], 20.0);
+        assert_eq!(w.hp[101], before + 10.0);
+        w.set_soldier_stats(101, 15.0, 1.0, 0.6);        // 최대치 감소 → 현재 체력은 새 최대 이하로
+        assert_eq!(w.hp[101], 15.0);
     }
 
     #[test]

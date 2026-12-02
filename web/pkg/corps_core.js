@@ -75,6 +75,16 @@ export class Core {
         wasm.__wbg_core_free(ptr, 0);
     }
     /**
+     * [평균 체력, 최소 체력, 체력 0 병사 수]
+     * @returns {Float32Array}
+     */
+    hp_summary() {
+        const ret = wasm.core_hp_summary(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
      * @param {number} ui
      * @param {number} x
      * @param {number} y
@@ -117,6 +127,21 @@ export class Core {
      */
     shift_units(a, b, dx, dy) {
         wasm.core_shift_units(this.__wbg_ptr, a, b, dx, dy);
+    }
+    /**
+     * @returns {boolean}
+     */
+    soldier_run() {
+        const ret = wasm.core_soldier_run(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * 지금까지 입힌 피해 합계
+     * @returns {number}
+     */
+    damage_total() {
+        const ret = wasm.core_damage_total(this.__wbg_ptr);
+        return ret;
     }
     /**
      * 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
@@ -175,6 +200,17 @@ export class Core {
         return ret >>> 0;
     }
     /**
+     * [현재 체력, 최대 체력, 공격력, 공격 간격]
+     * @param {number} i
+     * @returns {Float32Array}
+     */
+    soldier_stats(i) {
+        const ret = wasm.core_soldier_stats(this.__wbg_ptr, i);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
      * 타겟이 있는 개체 수 [병사, 백부장, 천부장, 만부장]
      * @returns {Uint32Array}
      */
@@ -189,6 +225,16 @@ export class Core {
      */
     set_time_scale(v) {
         wasm.core_set_time_scale(this.__wbg_ptr, v);
+    }
+    /**
+     * 부대(100명) 전체 업그레이드
+     * @param {number} unit
+     * @param {number} hp
+     * @param {number} attack
+     * @param {number} interval
+     */
+    set_unit_stats(unit, hp, attack, interval) {
+        wasm.core_set_unit_stats(this.__wbg_ptr, unit, hp, attack, interval);
     }
     /**
      * @param {number} ui
@@ -220,6 +266,13 @@ export class Core {
     noise_table_ptr() {
         const ret = wasm.core_noise_table_ptr(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * 접근 시 걷는 대신 달려감 (기본 꺼짐)
+     * @param {boolean} v
+     */
+    set_soldier_run(v) {
+        wasm.core_set_soldier_run(this.__wbg_ptr, v);
     }
     /**
      * @returns {boolean}
@@ -263,6 +316,24 @@ export class Core {
         wasm.core_set_default_range(this.__wbg_ptr, level, r);
     }
     /**
+     * 전 병사 + 앞으로 생길 병사의 능력치를 통일 (체력은 가득 채움)
+     * @param {number} hp
+     * @param {number} attack
+     * @param {number} interval
+     */
+    set_default_stats(hp, attack, interval) {
+        wasm.core_set_default_stats(this.__wbg_ptr, hp, attack, interval);
+    }
+    /**
+     * @param {number} i
+     * @param {number} hp
+     * @param {number} attack
+     * @param {number} interval
+     */
+    set_soldier_stats(i, hp, attack, interval) {
+        wasm.core_set_soldier_stats(this.__wbg_ptr, i, hp, attack, interval);
+    }
+    /**
      * @param {number} v
      */
     set_switch_margin(v) {
@@ -291,6 +362,7 @@ export class Core {
         wasm.core_set_target_release(this.__wbg_ptr, v);
     }
     /**
+     * 전 병사의 공격속도(공격 간격, 초)
      * @param {number} v
      */
     set_attack_interval(v) {

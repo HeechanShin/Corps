@@ -65,10 +65,28 @@ impl Core {
     /// 진영별 색 구분 (표시 전용)
     pub fn set_color_by_faction(&mut self, v: bool) { self.w.color_by_faction = v; }
     pub fn color_by_faction(&self) -> bool { self.w.color_by_faction }
+    // ----- 병사 능력치 (전부 소수): 체력 / 공격력 / 공격속도(공격 간격, 초) -----
+    /// 전 병사 + 앞으로 생길 병사의 능력치를 통일 (체력은 가득 채움)
+    pub fn set_default_stats(&mut self, hp: f32, attack: f32, interval: f32) { self.w.set_default_stats(hp, attack, interval); }
+    /// 부대(100명) 전체 업그레이드
+    pub fn set_unit_stats(&mut self, unit: usize, hp: f32, attack: f32, interval: f32) { self.w.set_unit_stats(unit, hp, attack, interval); }
+    pub fn set_soldier_stats(&mut self, i: usize, hp: f32, attack: f32, interval: f32) { self.w.set_soldier_stats(i, hp, attack, interval); }
+    /// [현재 체력, 최대 체력, 공격력, 공격 간격]
+    pub fn soldier_stats(&self, i: usize) -> Vec<f32> {
+        if i < self.w.hp.len() { vec![self.w.hp[i], self.w.hp_max[i], self.w.atk_power[i], self.w.atk_int[i]] } else { vec![] }
+    }
+    /// [평균 체력, 최소 체력, 체력 0 병사 수]
+    pub fn hp_summary(&self) -> Vec<f32> { self.w.hp_summary().to_vec() }
+    /// 지금까지 입힌 피해 합계
+    pub fn damage_total(&self) -> f64 { self.w.stat_damage }
+    /// 접근 시 걷는 대신 달려감 (기본 꺼짐)
+    pub fn set_soldier_run(&mut self, v: bool) { self.w.soldier_run = v; }
+    pub fn soldier_run(&self) -> bool { self.w.soldier_run }
     pub fn set_attack(&mut self, v: bool) { self.w.attack = v; }
     pub fn attack(&self) -> bool { self.w.attack }
     pub fn set_attack_range(&mut self, v: f32) { self.w.attack_range = v; }
-    pub fn set_attack_interval(&mut self, v: f32) { self.w.attack_interval = v; }
+    /// 전 병사의 공격속도(공격 간격, 초)
+    pub fn set_attack_interval(&mut self, v: f32) { self.w.set_attack_interval_all(v); }
     /// 타겟 해제 범위 배수 (≤0 이면 유지 안 함), 갈아타기 여유 (범위 대비 비율)
     pub fn set_target_release(&mut self, v: f32) { self.w.release_factor = v; }
     pub fn set_switch_margin(&mut self, v: f32) { self.w.switch_margin = v; }

@@ -2,6 +2,10 @@
 /* eslint-disable */
 export class Core {
   free(): void;
+  /**
+   * [평균 체력, 최소 체력, 체력 0 병사 수]
+   */
+  hp_summary(): Float32Array;
   order_move(ui: number, x: number, y: number): void;
   set_attack(v: boolean): void;
   unit_count(): number;
@@ -11,6 +15,11 @@ export class Core {
    * 부대 a..b 를 즉시 (dx, dy) 만큼 옮긴다 (병사 위치 포함). 시나리오 배치용
    */
   shift_units(a: number, b: number, dx: number, dy: number): void;
+  soldier_run(): boolean;
+  /**
+   * 지금까지 입힌 피해 합계
+   */
+  damage_total(): number;
   /**
    * 충돌 범위 디버그 (li 0..3): 3개씩 [x,y,r]
    */
@@ -28,20 +37,37 @@ export class Core {
   set_targeting(v: boolean): void;
   soldier_count(): number;
   /**
+   * [현재 체력, 최대 체력, 공격력, 공격 간격]
+   */
+  soldier_stats(i: number): Float32Array;
+  /**
    * 타겟이 있는 개체 수 [병사, 백부장, 천부장, 만부장]
    */
   target_counts(): Uint32Array;
   set_time_scale(v: number): void;
+  /**
+   * 부대(100명) 전체 업그레이드
+   */
+  set_unit_stats(unit: number, hp: number, attack: number, interval: number): void;
   apply_formation(ui: number, form: number): void;
   formation_count(): number;
   formation_slots(k: number): Float32Array;
   noise_table_ptr(): number;
+  /**
+   * 접근 시 걷는 대신 달려감 (기본 꺼짐)
+   */
+  set_soldier_run(v: boolean): void;
   color_by_faction(): boolean;
   formation_radius(k: number): number;
   set_attack_range(v: number): void;
   soldier_approach(): boolean;
   set_auto_approach(v: boolean): void;
   set_default_range(level: number, r: number): void;
+  /**
+   * 전 병사 + 앞으로 생길 병사의 능력치를 통일 (체력은 가득 채움)
+   */
+  set_default_stats(hp: number, attack: number, interval: number): void;
+  set_soldier_stats(i: number, hp: number, attack: number, interval: number): void;
   set_switch_margin(v: number): void;
   soldier_collision(): boolean;
   /**
@@ -52,6 +78,9 @@ export class Core {
    * 타겟 해제 범위 배수 (≤0 이면 유지 안 함), 갈아타기 여유 (범위 대비 비율)
    */
   set_target_release(v: number): void;
+  /**
+   * 전 병사의 공격속도(공격 간격, 초)
+   */
   set_attack_interval(v: number): void;
   /**
    * 진영별 색 구분 (표시 전용)
@@ -143,11 +172,13 @@ export interface InitOutput {
   readonly core_cohesion: (a: number) => number;
   readonly core_color_by_faction: (a: number) => number;
   readonly core_contacts: (a: number) => bigint;
+  readonly core_damage_total: (a: number) => number;
   readonly core_debug_groups: (a: number, b: number) => [number, number];
   readonly core_follow_step: (a: number, b: number) => void;
   readonly core_formation_count: (a: number) => number;
   readonly core_formation_radius: (a: number, b: number) => number;
   readonly core_formation_slots: (a: number, b: number) => [number, number];
+  readonly core_hp_summary: (a: number) => [number, number];
   readonly core_hull_gap: (a: number, b: number, c: number, d: number) => number;
   readonly core_new: (a: number) => number;
   readonly core_noise: (a: number) => number;
@@ -167,22 +198,28 @@ export interface InitOutput {
   readonly core_set_cohesion: (a: number, b: number) => void;
   readonly core_set_color_by_faction: (a: number, b: number) => void;
   readonly core_set_default_range: (a: number, b: number, c: number) => void;
+  readonly core_set_default_stats: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_faction: (a: number, b: number, c: number) => void;
   readonly core_set_noise: (a: number, b: number) => void;
   readonly core_set_range: (a: number, b: number, c: number, d: number) => void;
   readonly core_set_roam: (a: number, b: number) => void;
   readonly core_set_soldier_approach: (a: number, b: number) => void;
   readonly core_set_soldier_collision: (a: number, b: number) => void;
+  readonly core_set_soldier_run: (a: number, b: number) => void;
+  readonly core_set_soldier_stats: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_set_switch_margin: (a: number, b: number) => void;
   readonly core_set_target_release: (a: number, b: number) => void;
   readonly core_set_targeting: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
+  readonly core_set_unit_stats: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly core_sim_time: (a: number) => number;
   readonly core_soldier_approach: (a: number) => number;
   readonly core_soldier_collision: (a: number) => number;
   readonly core_soldier_count: (a: number) => number;
   readonly core_soldier_noise_amp: (a: number) => number;
+  readonly core_soldier_run: (a: number) => number;
+  readonly core_soldier_stats: (a: number, b: number) => [number, number];
   readonly core_spawn: (a: number, b: number) => void;
   readonly core_sph_ptr: (a: number) => number;
   readonly core_sx_ptr: (a: number) => number;

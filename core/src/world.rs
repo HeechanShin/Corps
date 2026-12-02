@@ -128,8 +128,23 @@ pub struct World {
     pub target_interval: u32,
     /// 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (기본 꺼짐: 직접 명령과 섞이지 않게)
     pub auto_approach: bool,
-    /// 타겟이 있는 병사가 타겟 병사 쪽으로 걸어감 (슬롯에서 SOLDIER_LEASH 까지만). 기본 꺼짐
+    /// 타겟이 있는 병사가 타겟 병사 쪽으로 **걸어감** (슬롯 목표를 앞쪽으로 SOLDIER_LEASH 까지만 옮김). 기본 켜짐
     pub soldier_approach: bool,
+    /// 걷는 대신 **달려감** (접근 속도가 SOLDIER_RUN_SPEED). 기본 꺼짐
+    pub soldier_run: bool,
+    /// 병사별 접근 오프셋 (슬롯에서 타겟 쪽으로 옮긴 만큼). follow 가 슬롯+오프셋을 쫓는다
+    pub apx: Vec<f32>,
+    pub apy: Vec<f32>,
+    // 병사별 능력치 (전부 소수). 업그레이드는 이 값을 바꾸면 된다
+    pub hp: Vec<f32>,
+    pub hp_max: Vec<f32>,
+    pub atk_power: Vec<f32>,
+    pub atk_int: Vec<f32>,
+    /// 새 병사의 기본 능력치: 체력 / 공격력 / 공격 간격(초, 공격속도)
+    pub default_hp: f32,
+    pub default_attack: f32,
+    /// 지금까지 입힌 피해 합계
+    pub stat_damage: f64,
     /// 공격(떨림 연출) on/off, 접촉 거리(병사 원 사이 간격), 공격 간격(초)
     /// 표시: 진영별로 색을 구분 (기본은 천부장 그룹별 색)
     pub color_by_faction: bool,
@@ -201,7 +216,17 @@ impl World {
             targeting: true,
             target_interval: 6,
             auto_approach: false,
-            soldier_approach: false,
+            soldier_approach: true,
+            soldier_run: false,
+            apx: Vec::with_capacity(CAP_SOLDIERS),
+            apy: Vec::with_capacity(CAP_SOLDIERS),
+            hp: Vec::with_capacity(CAP_SOLDIERS),
+            hp_max: Vec::with_capacity(CAP_SOLDIERS),
+            atk_power: Vec::with_capacity(CAP_SOLDIERS),
+            atk_int: Vec::with_capacity(CAP_SOLDIERS),
+            default_hp: 10.0,
+            default_attack: 1.0,
+            stat_damage: 0.0,
             color_by_faction: false,
             attack: true,
             attack_range: 2.0,
@@ -236,6 +261,7 @@ impl World {
 
     pub fn reset(&mut self) {
         self.sx.clear(); self.sy.clear(); self.tx.clear(); self.ty.clear(); self.sph.clear(); self.ph.clear();
+        self.apx.clear(); self.apy.clear(); self.hp.clear(); self.hp_max.clear(); self.atk_power.clear(); self.atk_int.clear();
         self.atk_cd.clear(); self.shk_t.clear(); self.shk_x.clear(); self.shk_y.clear(); self.ox.clear(); self.oy.clear();
         self.soldier_range.clear(); self.unit_range.clear(); self.g1_range.clear(); self.g2_range.clear();
         self.targets = Targets::default();
@@ -255,6 +281,8 @@ impl World {
             self.ph.push(ph);
             self.soldier_range.push(self.default_range[0]);
             let cd = self.rng.f32() * self.attack_interval;
+            self.apx.push(0.0); self.apy.push(0.0);
+            self.hp.push(self.default_hp); self.hp_max.push(self.default_hp); self.atk_power.push(self.default_attack); self.atk_int.push(self.attack_interval);
             self.atk_cd.push(cd); self.shk_t.push(f32::INFINITY); self.shk_x.push(0.0); self.shk_y.push(0.0); self.ox.push(0.0); self.oy.push(0.0);
         }
         self.unit_range.push(self.default_range[1]);
@@ -584,8 +612,9 @@ impl World {
         let (time, amp) = (self.time, SOLDIER_NOISE * self.noise);
         let table = &self.table[..];
         let (sx, sy, tx, ty, sph, ph) = (&mut self.sx[..n], &mut self.sy[..n], &self.tx[..n], &self.ty[..n], &self.sph[..n], &self.ph[..n]);
+        let (apx, apy) = (&self.apx[..n], &self.apy[..n]);   // 접근 오프셋: 슬롯 + 오프셋을 쫓는다 (오프셋 0 이면 슬롯)
         for i in 0..n {
-            let (ddx, ddy) = (tx[i] - sx[i], ty[i] - sy[i]);
+            let (ddx, ddy) = (tx[i] + apx[i] - sx[i], ty[i] + apy[i] - sy[i]);
             let d2 = ddx * ddx + ddy * ddy;
             if d2 < 0.0004 { continue; }
             let d = d2.sqrt();
