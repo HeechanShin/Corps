@@ -34,6 +34,9 @@ cd core && cargo test --release                     # 코어 테스트
 cd core && cargo run --release --example bench      # 병사 30만 명 네이티브 벤치
 ```
 
+## GPU 프로토타입
+`web/gpu_proto.html` : 병사 이동 계산을 WebGPU 컴퓨트로 옮긴 프로토타입. CPU(Rust→wasm) 결과와 비교하고 ms/스텝을 잰다 (PC·폰에서 열어 실제 GPU 속도 확인용).
+
 ## 조작
 부대 클릭 → 진형 선택 · 선택 후 빈 땅 클릭 → 이동 · 드래그 이동 · 휠 줌 · Space 자유 이동 · G 충돌 범위 · C 응집력
 

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Corps - GPU 병렬화 프로토타입 (WebGPU)</title>
+<style>
+  body{margin:0;padding:16px;background:#12151a;color:#e8d9a8;font:14px/1.6 "Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+  h1{font-size:18px;margin:0 0 8px} .box{border:2px solid #8a6a32;padding:10px 14px;margin:10px 0;background:#181c22;white-space:pre-wrap;word-break:break-all}
+  button{font:inherit;color:#e8d9a8;background:#2a3038;border:2px solid #8a6a32;padding:8px 14px;cursor:pointer;margin:2px}
+  .ok{color:#7ad06a} .bad{color:#e07a7a}
+</style>
+</head>
+<body>
+<h1>병사 이동 계산: CPU(Rust→wasm) vs GPU(WebGPU 컴퓨트)</h1>
+<div>같은 입력(병사 위치·슬롯·노이즈)에서 같은 계산을 K 스텝 돌려 결과와 시간을 비교합니다. 로컬 서버(localhost/https)로 열어야 합니다.</div>
+<div>
+  병사 수: <button data-n="300">3만</button><button data-n="1000">10만</button><button data-n="3000" id="def">30만</button>
+  <button id="run">실행</button>
+</div>
+<div class="box" id="env">환경 확인 중…</div>
+<div class="box" id="out">대기 중</div>
+<script type="module">
+import init, {Core} from './pkg/corps_core.js';
+
+const KERNEL = /* wgsl */ `
+struct Params { n: u32, dt: f32, time: f32, amp: f32 }
+@group(0) @binding(0) var<uniform> p: Params;
+@group(0) @binding(1) var<storage, read_write> sx: array<f32>;
+@group(0) @binding(2) var<storage, read_write> sy: array<f32>;
+@group(0) @binding(3) var<storage, read> tx: array<f32>;
+@group(0) @binding(4) var<storage, read> ty: array<f32>;
+@group(0) @binding(5) var<storage, read> sph: array<f32>;
+@group(0) @binding(6) var<storage, read> ph: array<f32>;
+@group(0) @binding(7) var<storage, read> tbl: array<f32>;
+
+// corps-core 의 World::follow_soldiers 와 같은 계산 (병사마다 완전히 독립)
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+  let i = g.x;
+  if (i >= p.n) { return; }
+  let ddx = tx[i] - sx[i];
+  let ddy = ty[i] - sy[i];
+  let d2 = ddx * ddx + ddy * ddy;
+  if (d2 < 0.0004) { return; }
+  let d = sqrt(d2);
+  let step = 60.0 * p.dt;
+  let w = 0.25 + 5.0 * (sph[i] - 0.85);
+  let idx = u32((p.time * w + ph[i]) * 1024.0) & 1023u;
+  let m = 1.0 + p.amp * tbl[idx];
+  let v = min(d, step * sph[i] * 0.6 * m + d * min(2.4 * p.dt * m, 1.0));
+  sx[i] = sx[i] + ddx / d * v;
+  sy[i] = sy[i] + ddy / d * v;
+}`;
+
+const $ = id => document.getElementById(id);
+let units = 3000;
+for (const b of document.querySelectorAll('button[data-n]')) b.onclick = () => { units = +b.dataset.n; $('out').textContent = `병사 ${units * 100}명 선택됨. 실행을 누르세요.`; };
+
+let wasm = await init();
+let dev = null;
+
+async function gpuInfo() {
+  if (!navigator.gpu) return {ok: false, why: 'navigator.gpu 없음 (WebGPU 미지원 또는 보안 컨텍스트 아님)'};
+  const a = await navigator.gpu.requestAdapter();
+  if (!a) return {ok: false, why: 'requestAdapter() 실패'};
+  const i = a.info || {};
+  return {ok: true, adapter: a, desc: `vendor=${i.vendor || '?'} arch=${i.architecture || '?'} device=${i.device || '?'} fallback=${a.isFallbackAdapter}`,
+    limits: `maxStorageBuffer=${(a.limits.maxStorageBufferBindingSize / 1048576) | 0}MB, workgroup=${a.limits.maxComputeInvocationsPerWorkgroup}, timestamp-query=${a.features.has('timestamp-query')}`};
+}
+const info = await gpuInfo();
+$('env').textContent = `UserAgent: ${navigator.userAgent}\nWebGPU: ${info.ok ? '지원 · ' + info.desc + '\n' + info.limits : '미지원 — ' + info.why}`;
+
+function makeCore(nUnits) {
+  const c = new Core(1);
+  c.spawn(nUnits);
+  c.set_roam(false); c.set_soldier_collision(false); c.set_targeting(false); c.set_cohesion(false);
+  c.set_apply_formation_all(5);       // 전 부대를 산개 대형으로 바꿔 모든 병사가 새 슬롯으로 이동하게 함
+  return c;
+}
+const view = (ptr, n) => new Float32Array(wasm.memory.buffer, ptr, n);
+
+async function run() {
+  const nUnits = units, K = 60, dt = 1 / 60;
+  $('out').textContent = '실행 중…';
+  await new Promise(r => setTimeout(r, 30));
+  const core = makeCore(nUnits), n = core.soldier_count();
+  // 입력 스냅샷
+  const snap = {
+    sx: view(core.sx_ptr(), n).slice(), sy: view(core.sy_ptr(), n).slice(), tx: view(core.tx_ptr(), n).slice(), ty: view(core.ty_ptr(), n).slice(),
+    sph: view(core.sph_ptr(), n).slice(), ph: view(core.ph_ptr(), n).slice(), tbl: view(core.noise_table_ptr(), 1024).slice(),
+    time: core.sim_time(), amp: core.soldier_noise_amp(),
+  };
+  // ---- CPU (Rust→wasm) ----
+  const t0 = performance.now();
+  for (let s = 0; s < K; s++) core.follow_step(dt);
+  const cpuMs = (performance.now() - t0) / K;
+  const cpuX = view(core.sx_ptr(), n).slice(), cpuY = view(core.sy_ptr(), n).slice();
+  let lines = [`병사 ${n.toLocaleString()}명, ${K}스텝 (dt=1/60)`, `CPU  Rust→wasm      : ${cpuMs.toFixed(3)} ms/스텝`];
+
+  if (!info.ok) { lines.push('GPU  : 건너뜀 — ' + info.why); $('out').textContent = lines.join('\n'); return; }
+
+  // ---- GPU (WebGPU 컴퓨트) ----
+  dev = dev || await info.adapter.requestDevice();   // 장치는 한 번만 만든다 (어댑터는 한 번만 소비됨)
+  const mk = (data, usage) => { const b = dev.createBuffer({size: Math.max(16, data.byteLength), usage: usage | GPUBufferUsage.COPY_DST}); dev.queue.writeBuffer(b, 0, data); return b; };
+  const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC;
+  const bSx = mk(snap.sx, ST), bSy = mk(snap.sy, ST);
+  const bTx = mk(snap.tx, GPUBufferUsage.STORAGE), bTy = mk(snap.ty, GPUBufferUsage.STORAGE);
+  const bSph = mk(snap.sph, GPUBufferUsage.STORAGE), bPh = mk(snap.ph, GPUBufferUsage.STORAGE), bTbl = mk(snap.tbl, GPUBufferUsage.STORAGE);
+  const ALIGN = Math.max(256, dev.limits.minUniformBufferOffsetAlignment);
+  const bP = dev.createBuffer({size: ALIGN * K, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+  const pdata = new ArrayBuffer(ALIGN * K), dv = new DataView(pdata);
+  let time = snap.time;
+  for (let s = 0; s < K; s++) {                       // CPU 와 같은 f32 누적 (스텝마다 time += dt 후 사용)
+    time = Math.fround(time + Math.fround(dt));
+    dv.setUint32(s * ALIGN, n, true); dv.setFloat32(s * ALIGN + 4, dt, true); dv.setFloat32(s * ALIGN + 8, time, true); dv.setFloat32(s * ALIGN + 12, snap.amp, true);
+  }
+  dev.queue.writeBuffer(bP, 0, pdata);
+  const bgl = dev.createBindGroupLayout({entries: [
+    {binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: {type: 'uniform', hasDynamicOffset: true}},
+    ...[1, 2].map(b => ({binding: b, visibility: GPUShaderStage.COMPUTE, buffer: {type: 'storage'}})),
+    ...[3, 4, 5, 6, 7].map(b => ({binding: b, visibility: GPUShaderStage.COMPUTE, buffer: {type: 'read-only-storage'}})),
+  ]});
+  const pipe = dev.createComputePipeline({layout: dev.createPipelineLayout({bindGroupLayouts: [bgl]}), compute: {module: dev.createShaderModule({code: KERNEL}), entryPoint: 'main'}});
+  const bg = dev.createBindGroup({layout: bgl, entries: [
+    {binding: 0, resource: {buffer: bP, size: 16}}, {binding: 1, resource: {buffer: bSx}}, {binding: 2, resource: {buffer: bSy}},
+    {binding: 3, resource: {buffer: bTx}}, {binding: 4, resource: {buffer: bTy}}, {binding: 5, resource: {buffer: bSph}}, {binding: 6, resource: {buffer: bPh}}, {binding: 7, resource: {buffer: bTbl}},
+  ]});
+  const groups = Math.ceil(n / 256);
+  const encode = () => {
+    const enc = dev.createCommandEncoder();
+    for (let s = 0; s < K; s++) { const pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, bg, [s * ALIGN]); pass.dispatchWorkgroups(groups); pass.end(); }
+    return enc.finish();
+  };
+  // 워밍업 후 측정은 별도 입력으로 (결과 비교용 실행과 분리): 먼저 결과 비교용으로 1회 실행
+  dev.queue.submit([encode()]);
+  await dev.queue.onSubmittedWorkDone();
+  const stage = dev.createBuffer({size: n * 4 * 2, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+  const enc = dev.createCommandEncoder();
+  enc.copyBufferToBuffer(bSx, 0, stage, 0, n * 4); enc.copyBufferToBuffer(bSy, 0, stage, n * 4, n * 4);
+  const tr0 = performance.now();
+  dev.queue.submit([enc.finish()]);
+  await stage.mapAsync(GPUMapMode.READ);
+  const readbackMs = performance.now() - tr0;
+  const out = new Float32Array(stage.getMappedRange().slice(0)); stage.unmap();
+  const gx = out.subarray(0, n), gy = out.subarray(n);
+  // 정확도 비교
+  let maxD = 0, sumD = 0, bad = 0;
+  for (let i = 0; i < n; i++) { const d = Math.max(Math.abs(gx[i] - cpuX[i]), Math.abs(gy[i] - cpuY[i])); maxD = Math.max(maxD, d); sumD += d; if (d > 0.05) bad++; }
+  // 시간 측정: K 스텝을 5회 반복 (제출~완료)
+  const times = [];
+  for (let r = 0; r < 5; r++) { const t = performance.now(); dev.queue.submit([encode()]); await dev.queue.onSubmittedWorkDone(); times.push((performance.now() - t) / K); }
+  times.sort((a, b) => a - b);
+  const gpuMs = times[2];
+  const ok = bad === 0;
+  lines.push(`GPU  WebGPU 컴퓨트  : ${gpuMs.toFixed(3)} ms/스텝 (중앙값, 제출→완료 포함)  ·  CPU 대비 ${(cpuMs / gpuMs).toFixed(2)}배`);
+  lines.push(`결과 비교 (CPU vs GPU, ${K}스텝 후): 최대 차이 ${maxD.toExponential(2)}, 평균 ${(sumD / n).toExponential(2)}, 0.05 초과 ${bad}명  → ${ok ? '일치' : '불일치'}`);
+  lines.push(`참고: 결과를 CPU로 되읽는 비용(위치 2배열) ${readbackMs.toFixed(2)} ms — GPU 상주 구조에서는 읽을 필요 없음`);
+  lines.push(`※ 어댑터가 fallback/swiftshader(소프트웨어)면 시간은 의미 없음. 실제 GPU(PC·폰)에서 다시 재세요.`);
+  $('out').innerHTML = lines.map(l => l.replace(/(일치)$/, '<span class="ok">$1</span>').replace(/(불일치)$/, '<span class="bad">$1</span>')).join('\n');
+  window.__gpuResult = {n, cpuMs, gpuMs, maxD, bad, readbackMs, adapter: info.desc};
+}
+$('run').onclick = run;
+window.__run = run;
+</script>
+</body>
+</html>

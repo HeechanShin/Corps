@@ -26,7 +26,7 @@ const COH_K: f32 = 0.02;
 // 속도 노이즈: 대형이 칼같이 맞춰 움직이지 않도록 지휘관/병사 속도를 조금씩 흔든다.
 // World::noise 로 전체 세기를 조절(0 = 끔, 1 = 기본)
 const CMD_NOISE: f32 = 0.40;     // 지휘관 속도 배율 변동 ±40% (2~6초마다 새 목표, 부드럽게 보간)
-const SOLDIER_NOISE: f32 = 0.50; // 병사별 슬롯 추종 속도 변동 (병사마다 고유 주기로 출렁임)
+pub const SOLDIER_NOISE: f32 = 0.50; // 병사별 슬롯 추종 속도 변동 (병사마다 고유 주기로 출렁임)
 const TABLE_N: usize = 1024;
 
 /// 충돌 레벨 설정.
@@ -539,18 +539,8 @@ impl World {
 
     // ---------- 한 프레임 ----------
 
-    pub fn update(&mut self, dt: f32) {
-        let dt = dt * self.time_scale;
-        if self.roam { self.wander(dt); } else {
-            self.march(dt);
-            if self.auto_approach { self.approach(dt); }
-        }
-        let k = (dt * 3.0).min(1.0);
-        for u in &mut self.units {
-            u.cx += (u.dx - u.cx) * k;
-            u.cy += (u.dy - u.cy) * k;
-        }
-        self.collide(dt);
+    /// 병사 이동: 각 병사가 자기 슬롯(tx,ty)을 쫓아간다. 병사끼리 완전히 독립이라 GPU 병렬화에 적합한 루프.
+    pub fn follow_soldiers(&mut self, dt: f32) {
         self.time += dt;
         let step = 60.0 * dt;
         let n = self.sx.len();
@@ -569,6 +559,24 @@ impl World {
             sx[i] += ddx / d * v;
             sy[i] += ddy / d * v;
         }
+    }
+
+    pub fn sim_time(&self) -> f32 { self.time }
+    pub fn noise_table(&self) -> &[f32] { &self.table }
+
+    pub fn update(&mut self, dt: f32) {
+        let dt = dt * self.time_scale;
+        if self.roam { self.wander(dt); } else {
+            self.march(dt);
+            if self.auto_approach { self.approach(dt); }
+        }
+        let k = (dt * 3.0).min(1.0);
+        for u in &mut self.units {
+            u.cx += (u.dx - u.cx) * k;
+            u.cy += (u.dy - u.cy) * k;
+        }
+        self.collide(dt);
+        self.follow_soldiers(dt);
         // 적군 병사끼리 충돌 (병사가 슬롯을 쫓아 움직인 뒤 겹친 적군 쌍을 밀어냄)
         if self.soldier_collision {
             let mut c = std::mem::take(&mut self.collider);

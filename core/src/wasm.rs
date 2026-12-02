@@ -5,6 +5,8 @@ use crate::raster::{Raster as Rast, PALETTE};
 use crate::world::World;
 use wasm_bindgen::prelude::*;
 
+fn corps_core_noise(noise: f32) -> f32 { crate::world::SOLDIER_NOISE * noise }
+
 #[wasm_bindgen]
 pub struct Core { w: World }
 
@@ -42,6 +44,19 @@ impl Core {
     pub fn hull_gap(&self, level: usize, a: usize, b: usize) -> f32 {
         let h = &self.w.collider.h[level.min(2)];
         if a < h.len() && b < h.len() { crate::target::gap(h[a], h[b]) } else { f32::NAN }
+    }
+    // ----- GPU 프로토타입용: 병사 이동 루프만 단독 실행 / 입력 배열 노출 -----
+    pub fn follow_step(&mut self, dt: f32) { self.w.follow_soldiers(dt); }
+    pub fn tx_ptr(&self) -> *const f32 { self.w.tx.as_ptr() }
+    pub fn ty_ptr(&self) -> *const f32 { self.w.ty.as_ptr() }
+    pub fn sph_ptr(&self) -> *const f32 { self.w.sph.as_ptr() }
+    pub fn ph_ptr(&self) -> *const f32 { self.w.ph.as_ptr() }
+    pub fn noise_table_ptr(&self) -> *const f32 { self.w.noise_table().as_ptr() }
+    pub fn sim_time(&self) -> f32 { self.w.sim_time() }
+    /// 병사 속도 노이즈 진폭 (SOLDIER_NOISE × noise)
+    pub fn soldier_noise_amp(&self) -> f32 { corps_core_noise(self.w.noise) }
+    pub fn set_apply_formation_all(&mut self, form: usize) {
+        for i in 0..self.w.units.len() { let f = self.w.units[i].face; self.w.apply_formation(i, form, f); }
     }
     pub fn set_targeting(&mut self, v: bool) { self.w.targeting = v; }
     pub fn set_range(&mut self, level: usize, idx: usize, r: f32) { self.w.set_range(level, idx, r); }

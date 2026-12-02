@@ -4,6 +4,7 @@ export class Core {
   free(): void;
   order_move(ui: number, x: number, y: number): void;
   unit_count(): number;
+  follow_step(dt: number): void;
   set_faction(ui: number, f: number): void;
   /**
    * 부대 a..b 를 즉시 (dx, dy) 만큼 옮긴다 (병사 위치 포함). 시나리오 배치용
@@ -29,6 +30,7 @@ export class Core {
   apply_formation(ui: number, form: number): void;
   formation_count(): number;
   formation_slots(k: number): Float32Array;
+  noise_table_ptr(): number;
   formation_radius(k: number): number;
   /**
    * 타겟이 있는 개체가 타겟 쪽으로 자동 접근 (공격은 아직 없음)
@@ -37,9 +39,14 @@ export class Core {
   set_default_range(level: number, r: number): void;
   soldier_collision(): boolean;
   /**
+   * 병사 속도 노이즈 진폭 (SOLDIER_NOISE × noise)
+   */
+  soldier_noise_amp(): number;
+  /**
    * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수
    */
   set_soldier_collision(v: boolean): void;
+  set_apply_formation_all(form: number): void;
   constructor(seed: number);
   roam(): boolean;
   /**
@@ -53,13 +60,17 @@ export class Core {
    * [x0, y0, x1, y1]
    */
   bounds(): Float32Array;
+  ph_ptr(): number;
   sx_ptr(): number;
   sy_ptr(): number;
+  tx_ptr(): number;
+  ty_ptr(): number;
   update(dt: number): void;
   /**
    * 부대 색 팔레트 (RGB 6색 = 18바이트)
    */
   palette(): Uint8Array;
+  sph_ptr(): number;
   cohesion(): boolean;
   contacts(): bigint;
   /**
@@ -68,6 +79,7 @@ export class Core {
   hull_gap(level: number, a: number, b: number): number;
   range_of(level: number, idx: number): number;
   set_roam(v: boolean): void;
+  sim_time(): number;
   pick_unit(wx: number, wy: number, zoom: number): number;
   set_noise(v: number): void;
   set_range(level: number, idx: number, r: number): void;
@@ -108,18 +120,22 @@ export interface InitOutput {
   readonly core_cohesion: (a: number) => number;
   readonly core_contacts: (a: number) => bigint;
   readonly core_debug_groups: (a: number, b: number) => [number, number];
+  readonly core_follow_step: (a: number, b: number) => void;
   readonly core_formation_count: (a: number) => number;
   readonly core_formation_radius: (a: number, b: number) => number;
   readonly core_formation_slots: (a: number, b: number) => [number, number];
   readonly core_hull_gap: (a: number, b: number, c: number, d: number) => number;
   readonly core_new: (a: number) => number;
   readonly core_noise: (a: number) => number;
+  readonly core_noise_table_ptr: (a: number) => number;
   readonly core_order_move: (a: number, b: number, c: number, d: number) => void;
   readonly core_palette: (a: number) => [number, number];
+  readonly core_ph_ptr: (a: number) => number;
   readonly core_pick_unit: (a: number, b: number, c: number, d: number) => number;
   readonly core_range_of: (a: number, b: number, c: number) => number;
   readonly core_reset: (a: number) => void;
   readonly core_roam: (a: number) => number;
+  readonly core_set_apply_formation_all: (a: number, b: number) => void;
   readonly core_set_auto_approach: (a: number, b: number) => void;
   readonly core_set_cohesion: (a: number, b: number) => void;
   readonly core_set_default_range: (a: number, b: number, c: number) => void;
@@ -131,14 +147,19 @@ export interface InitOutput {
   readonly core_set_targeting: (a: number, b: number) => void;
   readonly core_set_time_scale: (a: number, b: number) => void;
   readonly core_shift_units: (a: number, b: number, c: number, d: number, e: number) => void;
+  readonly core_sim_time: (a: number) => number;
   readonly core_soldier_collision: (a: number) => number;
   readonly core_soldier_count: (a: number) => number;
+  readonly core_soldier_noise_amp: (a: number) => number;
   readonly core_spawn: (a: number, b: number) => void;
+  readonly core_sph_ptr: (a: number) => number;
   readonly core_sx_ptr: (a: number) => number;
   readonly core_sy_ptr: (a: number) => number;
   readonly core_target_counts: (a: number) => [number, number];
   readonly core_target_lines: (a: number, b: number) => [number, number];
   readonly core_target_of: (a: number, b: number, c: number) => number;
+  readonly core_tx_ptr: (a: number) => number;
+  readonly core_ty_ptr: (a: number) => number;
   readonly core_unit_count: (a: number) => number;
   readonly core_unit_info: (a: number, b: number) => [number, number];
   readonly core_unit_size: (a: number) => number;

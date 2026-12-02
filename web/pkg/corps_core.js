@@ -90,6 +90,12 @@ export class Core {
         return ret >>> 0;
     }
     /**
+     * @param {number} dt
+     */
+    follow_step(dt) {
+        wasm.core_follow_step(this.__wbg_ptr, dt);
+    }
+    /**
      * @param {number} ui
      * @param {number} f
      */
@@ -195,6 +201,13 @@ export class Core {
         return v1;
     }
     /**
+     * @returns {number}
+     */
+    noise_table_ptr() {
+        const ret = wasm.core_noise_table_ptr(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * @param {number} k
      * @returns {number}
      */
@@ -224,11 +237,25 @@ export class Core {
         return ret !== 0;
     }
     /**
+     * 병사 속도 노이즈 진폭 (SOLDIER_NOISE × noise)
+     * @returns {number}
+     */
+    soldier_noise_amp() {
+        const ret = wasm.core_soldier_noise_amp(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * 적군 병사끼리 충돌 on/off, 진영 지정, 직전 프레임의 겹친 적군 병사 쌍 수
      * @param {boolean} v
      */
     set_soldier_collision(v) {
         wasm.core_set_soldier_collision(this.__wbg_ptr, v);
+    }
+    /**
+     * @param {number} form
+     */
+    set_apply_formation_all(form) {
+        wasm.core_set_apply_formation_all(this.__wbg_ptr, form);
     }
     /**
      * @param {number} seed
@@ -287,6 +314,13 @@ export class Core {
     /**
      * @returns {number}
      */
+    ph_ptr() {
+        const ret = wasm.core_ph_ptr(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
     sx_ptr() {
         const ret = wasm.core_sx_ptr(this.__wbg_ptr);
         return ret >>> 0;
@@ -296,6 +330,20 @@ export class Core {
      */
     sy_ptr() {
         const ret = wasm.core_sy_ptr(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    tx_ptr() {
+        const ret = wasm.core_tx_ptr(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    ty_ptr() {
+        const ret = wasm.core_ty_ptr(this.__wbg_ptr);
         return ret >>> 0;
     }
     /**
@@ -313,6 +361,13 @@ export class Core {
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    sph_ptr() {
+        const ret = wasm.core_sph_ptr(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * @returns {boolean}
@@ -353,6 +408,13 @@ export class Core {
      */
     set_roam(v) {
         wasm.core_set_roam(this.__wbg_ptr, v);
+    }
+    /**
+     * @returns {number}
+     */
+    sim_time() {
+        const ret = wasm.core_sim_time(this.__wbg_ptr);
+        return ret;
     }
     /**
      * @param {number} wx
